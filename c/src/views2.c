@@ -471,6 +471,128 @@ void view_records_build(ps_app *a)
 /* 收藏与 Key                                                         */
 /* ------------------------------------------------------------------ */
 
+static int g_sel_key = -1;
+static HWND g_lv_keys = NULL;
+static HWND g_edit_keyflags = NULL;
+
+/* 把某一行按当前数据重画（改完不用整表重建） */
+static void update_key_row(int i)
+{
+    if (!g_lv_keys || !g_app.save) return;
+    if (i < 0 || i >= g_app.save->keys.nkeys) return;
+
+    const ps_key *k = &g_app.save->keys.keys[i];
+    const wchar_t *mark[2] = { L"—", L"✓" };
+    for (int b = 0; b < 5; b++)
+        ListView_SetItemText(g_lv_keys, i, 1 + b, (LPWSTR)mark[(k->type >> b) & 1]);
+
+    wchar_t wflags[256] = L"";
+    for (int j = 0; j < k->nflags && j < 40; j++) {
+        wchar_t tmp[8];
+        swprintf(tmp, 8, L"%d ", (int)k->flags[j]);
+        wcscat(wflags, tmp);
+    }
+    ListView_SetItemText(g_lv_keys, i, 6, wflags);
+}
+
+/* 选中行 → 把 type 位和 flags 填进编辑卡 */
+static void load_key_selection(void)
+{
+    if (!g_app.save || g_sel_key < 0 || g_sel_key >= g_app.save->keys.nkeys) return;
+    const ps_key *k = &g_app.save->keys.keys[g_sel_key];
+
+    for (int b = 0; b < 5; b++) {
+        HWND h = GetDlgItem(g_app.hpage, ID_CHK_BASE + b);
+        if (h)
+            SendMessageW(h, BM_SETCHECK,
+                         ((k->type >> b) & 1) ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+    if (g_edit_keyflags) {
+        wchar_t w[512] = L"";
+        for (int j = 0; j < k->nflags && j < 100; j++) {
+            wchar_t tmp[8];
+            swprintf(tmp, 8, j ? L" %d" : L"%d", (int)k->flags[j]);
+            wcscat(w, tmp);
+        }
+        SetWindowTextW(g_edit_keyflags, w);
+    }
+}
+
+/* flags 是空格/逗号分隔的 0~255 整数。解析失败返回 -1。 */
+static int parse_flags(const wchar_t *s, uint8_t *out, int cap)
+{
+    int n = 0;
+    const wchar_t *p = s;
+    for (;;) {
+        while (*p == L' ' || *p == L',' || *p == L'\t' || *p == L'，') p++;
+        if (!*p) break;
+        wchar_t *end = NULL;
+        long v = wcstol(p, &end, 10);
+        if (end == p) return -1;
+        if (v < 0 || v > 255) return -1;
+        if (n >= cap) return -1;
+        out[n++] = (uint8_t)v;
+        p = end;
+    }
+    return n;
+}
+
+static void apply_key_edit(ps_app *a)
+{
+    if (!a->save || g_sel_key < 0 || g_sel_key >= a->save->keys.nkeys) {
+        ui_status(L"先在列表里选中一行", 2);
+        return;
+    }
+    ps_key *k = &a->save->keys.keys[g_sel_key];
+
+    wchar_t buf[512] = L"";
+    if (g_edit_keyflags) GetWindowTextW(g_edit_keyflags, buf, 512);
+
+    uint8_t tmp[256];
+    int n = parse_flags(buf, tmp, 256);
+    if (n < 0) {
+        ui_status(L"flags 只能填 0~255 的整数，用空格分隔", 2);
+        return;
+    }
+
+    int type = 0;
+    for (int b = 0; b < 5; b++) {
+        HWND h = GetDlgItem(a->hpage, ID_CHK_BASE + b);
+        if (h && SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED) type |= (1 << b);
+    }
+
+    /* 存档里的硬约束：flags 的个数必须等于 type 置位数，
+       否则游戏会认为这一行坏了直接丢掉。多了截断、少了补 1。 */
+    int need = 0;
+    for (int b = 0; b < 5; b++)
+        if ((type >> b) & 1) need++;
+    int adjusted = (n != need);
+    if (n > need) n = need;
+    while (n < need) tmp[n++] = 1;
+
+    uint8_t *nb = NULL;
+    if (n > 0) {
+        nb = (uint8_t *)malloc((size_t)n);
+        if (!nb) {
+            ui_status(L"内存不足", 2);
+            return;
+        }
+        memcpy(nb, tmp, (size_t)n);
+    }
+    free(k->flags);
+    k->flags = nb;
+    k->nflags = n;
+    k->type = type;
+
+    ui_mark_dirty();
+    update_key_row(g_sel_key);
+    load_key_selection();
+    if (adjusted)
+        ui_status(L"Key 已修改 · flags 个数已按置位数自动补齐或截断", 1);
+    else
+        ui_status(L"Key 已修改", 1);
+}
+
 void view_keys_build(ps_app *a)
 {
     ps_save *s = a->save;
@@ -483,7 +605,8 @@ void view_keys_build(ps_app *a)
     int cw = W - 40;
     int x = 20, y = 20;
 
-    int card_h = H - 20 - 44;
+    /* 底下要放编辑卡（76）和提示行，列表卡先让出位置 */
+    int card_h = H - 20 - 44 - 92;
     if (card_h < 240) card_h = 240;
 
     ui_card(x, y, cw, card_h);
@@ -491,7 +614,7 @@ void view_keys_build(ps_app *a)
     HWND lv = ui_add(a->hpage, WC_LISTVIEWW, L"",
                      WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                      x + 12, y + 12, cw - 24, card_h - 24,
-                     ID_LIST_RECORDS + 1, th_f_body);
+                     ID_LIST_KEYS, th_f_body);
     ListView_SetExtendedListViewStyle(lv,
         LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 
@@ -535,21 +658,55 @@ void view_keys_build(ps_app *a)
         wchar_t wflags[256] = L"";
         for (int j = 0; j < k->nflags && j < 40; j++) {
             wchar_t tmp[8];
-            swprintf(tmp, 8, L"%d ", k->flags[j]);
+            swprintf(tmp, 8, L"%d ", (int)k->flags[j]);
             wcscat(wflags, tmp);
         }
         ListView_SetItemText(lv, row, 6, wflags);
     }
     SendMessageW(lv, WM_SETREDRAW, TRUE, 0);
+    g_lv_keys = lv;
+
+    /* 编辑卡 */
+    y += card_h + 16;
+    ui_card(x, y, cw, 76);
+
+    wchar_t wt[256];
+    u8_to_w("选中行", wt, 256);
+    ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE,
+           x + 24, y + 22, 60, 28, 0, th_f_body);
+
+    static const char *type_labels[5] = { "已读", "单曲", "收藏", "曲绘", "头像" };
+    for (int b = 0; b < 5; b++) {
+        u8_to_w(type_labels[b], wt, 256);
+        ui_add(a->hpage, L"BUTTON", wt, BS_AUTOCHECKBOX,
+               x + 92 + b * 68, y + 24, 64, 24, ID_CHK_BASE + b, th_f_body);
+    }
+
+    u8_to_w("flags", wt, 256);
+    ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE,
+           x + 440, y + 22, 44, 28, 0, th_f_body);
+    g_edit_keyflags = ui_add(a->hpage, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL,
+                             x + 486, y + 22, 150, 28, ID_EDIT_KEYFLAGS, th_f_body);
+
+    u8_to_w("应用修改", wt, 256);
+    ui_button(a->hpage, wt, x + 652, y + 21, 100, 30, ID_BTN_APPLY, 1);
+
+    g_sel_key = -1;
+    SetWindowTextW(g_edit_keyflags, L"");
+    for (int b = 0; b < 5; b++) {
+        HWND h = GetDlgItem(a->hpage, ID_CHK_BASE + b);
+        if (h) SendMessageW(h, BM_SETCHECK, BST_UNCHECKED, 0);
+    }
 
     wchar_t st[128];
     swprintf(st, 128, L"共 %d 个 Key  ·  批量修改请用「章节解锁」页", s->keys.nkeys);
     ui_status(st, 0);
 
-    wchar_t wt[256];
-    u8_to_w("flags 是游戏内「已读 / 已解锁」计数，改动会在切换页面时写回。", wt, 256);
+    y += 76 + 6;
+    u8_to_w("flags 是游戏内「已读 / 已解锁」计数，个数必须与勾选的类型数一致。",
+            wt, 256);
     ui_add(a->hpage, L"STATIC", wt, SS_LEFT,
-           x + 4, y + card_h + 10, 760, 20, 0, th_f_small);
+           x + 4, y, cw - 8, 20, 0, th_f_small);
 }
 
 /* ------------------------------------------------------------------ */
@@ -638,6 +795,10 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
     }
 
     if (id == ID_BTN_APPLY) {
+        if (a->view == PS_VIEW_KEYS) {
+            apply_key_edit(a);
+            return;
+        }
         if (a->view == PS_VIEW_RECORDS) {
             if (g_sel_rec < 0) { ui_status(L"先在列表里选中一行", 2); return; }
             wchar_t buf[64];
@@ -711,6 +872,15 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
 
 void view_on_notify(ps_app *a, NMHDR *hdr)
 {
+    if (hdr->idFrom == ID_LIST_KEYS && hdr->code == LVN_ITEMCHANGED) {
+        NMLISTVIEW *nm = (NMLISTVIEW *)hdr;
+        if (nm->uNewState & LVIS_SELECTED) {
+            g_sel_key = nm->iItem;
+            load_key_selection();
+        }
+        return;
+    }
+
     if (hdr->idFrom == ID_LIST_RECORDS && hdr->code == LVN_ITEMCHANGED) {
         NMLISTVIEW *nm = (NMLISTVIEW *)hdr;
         if (nm->uNewState & LVIS_SELECTED) {
