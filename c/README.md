@@ -1,0 +1,151 @@
+# PhiSave C 版
+
+Phigros 云存档编辑器的 C 语言重写，带原生 Win32 界面。不依赖 Python，不需要运行库，单个 exe 双击即用。
+
+## 构建
+
+```bat
+build.bat
+```
+
+需要 MinGW-w64 的 gcc（推荐 `winget install BrechtSanders.WinLibs.POSIX.UCRT`）。
+
+产物是 `PhiSave.exe`，约 190 KB，无外部依赖（曲库数据已编译进程序）。
+
+> **构建脚本里那几行环境变量不要删。** MinGW 的 as/ld 在含中文的路径下会报 `Illegal byte sequence`，
+> 必须把临时目录指到 `C:\Temp` 并把 locale 设成 `C`，否则编译直接失败。
+
+## 功能
+
+### 云存档
+
+顶栏第二个按钮（云图标）直接走 TapTap 官方 OAuth 设备码流程：
+
+1. 弹窗给出 6 位授权码，并自动打开 `accounts.taptap.cn/device`
+2. 手机或电脑浏览器里登录 TapTap、确认授权
+3. 程序轮询到结果后自动换出 `sessionToken`，随即下载云存档并载入
+
+全程不需要 Python、不需要 iTunes、不需要抓包。底层是自己实现的 WinHTTP 客户端 +
+MD5 / SHA1 / HMAC-SHA1 / Base64（`pscrypto.c`），签名算法与官方 SDK 一致。
+
+登录后顶栏第三个按钮（上箭头）就是**上传**：改完存档点一下，覆盖云端并重算 RKS。
+上传前会弹确认框，上传后要在游戏里「同步云存档」才生效。
+
+对话框右上角有「国际服」开关。国际服走 `kviehlel.cloud.ap-sg.tapapis.com`
+和独立的 client_id，与国服完全隔离，选错会提示登录失败。
+
+> token 存在内存里，不落盘。换出来的 `sessionToken` 只用于 `X-LC-Session` 请求头。
+>
+> 排查问题看 `cloud_debug.log`（在 exe 同目录）。每次登录都会重写，里面记录了每一步的
+> HTTP 状态、MAC 签名原文和响应体。
+
+### 本地编辑
+
+| 视图 | 内容 |
+|---|---|
+| 总览 | RKS（Φ + Best19 实时重算）、谱面统计、课题分、货币、章节进度条 |
+| 剧情进度 | 第八/九章全部开关、曲目解锁位、生命档位、密码、completed 章节串 |
+| 章节解锁 | 8 个批量操作：全通关、全解锁、Key 置位 / 清零、回退 |
+| 成绩记录 | 785 条谱面表格，可筛选、按任意列排序，选中后改分数 / ACC |
+| 货币与解锁 | 5 种货币、课题分、三个隐藏曲解锁位、单曲解锁位 |
+| 收藏与 Key | 328 个 Key 的五项状态与 flags |
+| 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 |
+| 玩家资料 | 显示 ID 开关、签名、头像、背景 |
+| 原始数据 | 每个条目的版本、未知尾部字节数、告警汇总 |
+| 改动预览 | 当前存档与原始文件逐项对比，列出所有待写入的改动 |
+
+顶栏三个按钮：打开存档、原始备份（导出打开时的原始字节）、导出存档。支持拖放文件和命令行传路径。
+
+## 字节级兼容性
+
+格式与 Python 版 `phisave/` 完全一致，已用 `samples/demo_game_record.dat` 双向验证：
+
+**C 解析 → C 重建**（每个条目与原始二进制逐字节比对）
+
+```
+gameKey      778e9451/778e9451  OK
+gameProgress d3139980/d3139980  OK
+settings     295db2c8/295db2c8  OK
+user         77a72830/77a72830  OK
+gameRecord   a0280130/a0280130  OK
+```
+
+**C 修改导出 → Python 解析**
+
+字段值全部正确（含中文 UTF-8 字符串、浮点、位掩码），Python 侧 `format_warnings()` 为空。
+
+RKS 计算一致：`14.514569`（demo 存档）。
+
+> **ZIP 必须用 stored（method=0），不要改成 deflate。**
+>
+> 这一条是踩坑踩出来的：把 qiniu 上游戏自己上传的存档下载下来逐字段对比，
+> 它写的是 `method=0 / csize==usize`。改成 deflate（method=8）后，Phigros 的解析器
+> 会直接卡死在同步界面，云存档列表也不显示。
+>
+> 另外 local header 和 central directory 的 method 必须一致 —— 只改一处会让
+> `zipfile` 报 `Bad CRC-32`，因为两份元数据冲突。
+
+## 界面
+
+Fluent / WinUI 风格：浅灰底 + 白色圆角卡片 + 等宽标签栏，全部用 GDI 手绘（`theme.c`），
+不依赖 Direct2D / WinUI。
+
+- 顶部：标题 + 三个图标按钮（打开 / 原始备份 / 导出），悬停有淡色圆角底
+- 标签栏：9 个等宽页签，选中项有浅色底和 2px 下划线
+- 内容：可滚动容器，每页由若干 `th_card()` 绘制的圆角卡片组成
+- 基础信息页整页自绘（头像圆、图标行、四格统计、章节进度条）；其余页用原生控件轻薄嵌入卡片
+
+> 表单控件保留系统原生 EDIT / BUTTON，这样输入法（中文 IME）、焦点、Tab 键都能正常工作。
+> 完全自绘输入框会丢掉 IME 支持，得不偿失。
+
+## 源码结构
+
+```
+src/
+  psaes.c/h       AES-256-CBC + PKCS#7（固定 KEY/IV）
+  pszip.c/h       ZIP 读写 + raw DEFLATE 解压 + CRC32
+  pscodec.c/h     Reader/Writer：varshort、位打包 bool、字符串
+  pssave.c/h      5 个条目的版本化 schema、数据模型、打包
+  psmeta.c/h      曲目查找、RKS、谱面统计
+  psmeta_data.c   由 data/songs.csv 生成（tools/gen_meta.py）
+  pscrypto.c/h    MD5 / SHA1 / HMAC-SHA1 / Base64
+  psjson.c/h      极简 JSON 取值（含原始子对象提取）
+  pshttp.c/h      WinHTTP 封装（HTTPS、自定义头、二进制响应）
+  pstaptap.c/h    设备码登录、换 sessionToken、下载云存档
+  theme.c/h       Fluent 绘制：圆角卡片、文字、线性图标、自绘按钮
+  ui_owner.c      自绘按钮（BS_OWNERDRAW + 悬停跟踪）
+  ui_login.c      TapTap 授权对话框（后台线程 + PostMessage 回主线程）
+  views.c         基础信息（自绘）/ 剧情 / 货币 / 设置 / 资料
+  views2.c        章节快捷操作 / 成绩表 / Key 表 / 原始数据
+  main.c          窗口框架、标签栏、滚动、文件操作
+  t_*.c           自检程序（不参与 GUI 编译）
+```
+
+重新生成曲库：
+
+```bash
+python tools/gen_meta.py
+```
+
+## 已知限制
+
+- 上传只更新已有云端记录，不会新建（首次必须在游戏里同步过一次）。
+- 上传后不会自动重新下载校验 MD5（Python 版有这一步）。
+- `gameKey` 的 flags 只能查看，批量修改走「章节解锁」页的快捷操作。
+- 窗口缩放时表单页不会重新排版（内容固定宽度），内容超出可滚动。
+
+## 改动预览
+
+标签栏最后一页「改动预览」会把当前内存里的存档和**打开时的原始文件**做逐项对比：
+
+- 章节开关、货币、课题分、解锁位：`旧值 → 新值`
+- Key：按「多少个 Key 的类型位变了 / flags 变了」汇总
+- 成绩：逐条列出 `分数 / ACC` 变化（最多 20 条，其余合并计数）
+- 设置 / 资料：所有数值与字符串
+- RKS：重算前后的对比
+
+「章节解锁」页顶部也会实时显示「当前已累积 N 项改动」，点完批量操作立刻能看到数字变化。
+
+实现上不拷贝整个存档，而是用保留的 `original` 字节重新解析一份基线，再和当前结构比对。
+这样既保证基线绝对准确，也不用维护深拷贝。
+- 圆角用 GDI `RoundRect` 绘制，高 DPI 下边缘会有轻微锯齿（未做超采样）。

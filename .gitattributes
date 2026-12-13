@@ -1,0 +1,24 @@
+# Windows 批处理必须是 CRLF，否则 cmd 解析多行 if 块会错乱
+# （表现为「'xxx' 不是内部或外部命令」+ 中文乱码）
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+
+# Unix 脚本与源码保持 LF
+*.sh            text eol=lf
+*.py            text eol=lf
+*.js            text eol=lf
+*.css           text eol=lf
+*.c             text eol=lf
+*.h             text eol=lf
+*.md            text eol=lf
+*.json          text eol=lf
+*.csv           text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+LICENSE         text eol=lf
+
+# 素材与存档不参与换行转换
+*.png           binary
+*.dat           binary
+*.zip           binary

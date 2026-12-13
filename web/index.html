@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PhiSave · Phigros 存档工坊</title>
+<link rel="stylesheet" href="/style.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='26' fill='%238b5cf6'/%3E%3Cpath d='M50 18 84 50 50 82 16 50Z' fill='%23fff'/%3E%3C/svg%3E" />
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <div>
+        <div class="brand-name">PhiSave</div>
+        <div class="brand-sub">Save Workshop</div>
+      </div>
+    </div>
+
+    <div class="filecard" id="filecard">
+      <div class="fname" id="fname">未打开存档</div>
+      <div class="fmeta" id="fmeta"><span>拖入 game_record.dat 开始</span></div>
+    </div>
+
+    <nav class="nav" id="nav"></nav>
+
+    <div class="side-foot">
+      <button class="btn ghost sm" data-act="cloud-open">☁ 连接云存档</button>
+      <div class="hint" style="font-size:11px;line-height:1.5">
+        本地运算 · 不联网<br />
+        <span id="verline"></span>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <h1 id="title">总览</h1>
+        <p id="sub">读取、编辑并重新打包 Phigros 云存档</p>
+      </div>
+      <div class="actions" id="actions"></div>
+    </header>
+    <section class="view" id="view"></section>
+  </main>
+</div>
+
+<div id="toast"></div>
+<div id="modal-root"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

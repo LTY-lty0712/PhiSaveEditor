@@ -1,0 +1,295 @@
+"""命令行入口：python -m phisave ..."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from . import cloud, meta
+from .model import DIFFS, SaveFile
+
+
+def _load(path: str) -> SaveFile:
+    if not os.path.exists(path):
+        raise SystemExit(f"文件不存在：{path}")
+    return SaveFile.from_file(path)
+
+
+def _save(save: SaveFile, path: str):
+    save.to_file(path)
+    print(f"已写出 {path}（{os.path.getsize(path)} 字节）")
+
+
+# ---------------------------------------------------------------------------
+# 路径读写
+# ---------------------------------------------------------------------------
+
+def _walk(obj, path: str):
+    cur = obj
+    for part in path.split("."):
+        if part == "":
+            continue
+        if "[" in part:
+            name, rest = part.split("[", 1)
+            idx = int(rest.rstrip("]"))
+            if name:
+                cur = cur[name]
+            cur = cur[idx]
+        else:
+            cur = cur[part]
+    return cur
+
+
+def _assign(obj, path: str, value):
+    parts = path.split(".")
+    cur = obj
+    for part in parts[:-1]:
+        if "[" in part:
+            name, rest = part.split("[", 1)
+            idx = int(rest.rstrip("]"))
+            if name:
+                cur = cur[name]
+            cur = cur[idx]
+        else:
+            cur = cur[part]
+    last = parts[-1]
+    if "[" in last:
+        name, rest = last.split("[", 1)
+        idx = int(rest.rstrip("]"))
+        if name:
+            cur = cur[name]
+        cur[idx] = value
+    else:
+        cur[last] = value
+
+
+def _coerce(old, text: str):
+    if isinstance(old, bool):
+        return text.lower() in ("1", "true", "yes", "on")
+    if isinstance(old, (int, float)):
+        return float(text) if isinstance(old, float) else int(text)
+    if isinstance(old, list) and old and isinstance(old[0], int) and text.startswith("["):
+        return json.loads(text)
+    return text
+
+
+# ---------------------------------------------------------------------------
+
+def cmd_info(args):
+    save = _load(args.file)
+    p = save.progress
+    print(f"文件            {args.file}")
+    print(f"gameProgress    v{p.get('_version')}")
+    print(f"gameKey         v{save.keys.get('_version')}")
+    print(f"gameRecord      v{save.records.get('_version')}")
+    print(f"settings / user v{save.settings.get('_version')} / {save.user.get('_version')}")
+    print(f"曲目记录        {len(save.records.get('records', []))} 首")
+    print(f"RKS             {meta.compute_rks(save.records.get('records', [])):.4f}")
+    st = meta.stats(save.records.get('records', []))
+    print(f"谱面成绩        {st['charts']} 个（Φ {st['phi']} / FC {st['fc']}）")
+    print(f"课题分          {p.get('challengeModeRank')}")
+    print(f"货币            {p.get('money')}")
+    print("第八章          入场={} 二阶段={} 通关={} 曲目={:06b}".format(
+        p.get("chapter8UnlockBegin"), p.get("chapter8UnlockSecondPhase"),
+        p.get("chapter8Passed"), p.get("chapter8SongUnlocked") or 0))
+    if p.get("_version", 0) >= 5:
+        print("第九章表层      入场={} 曲目={:06b} 生命档位={} 密码={!r}".format(
+            p.get("chapter9UnlockBegin"), p.get("chapter9SongUnlocked") or 0,
+            p.get("chapter9SecretChallengeLifeTier"), p.get("chapter9SecretPassword")))
+    if p.get("_version", 0) >= 6:
+        print("第九章里层      入场={} 曲目={:06b} 阶段={} 通关={}".format(
+            p.get("chapter9Phase2Begin"), p.get("chapter9Phase2SongUnlocked") or 0,
+            p.get("chapter9Phase2Step"), p.get("chapter9Phase2Passed")))
+    warns = save.warnings()
+    if warns:
+        print("\n提示：")
+        for w in warns:
+            print("  - " + w)
+
+
+def cmd_dump(args):
+    save = _load(args.file)
+    data = save.to_json()
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"已写出 {args.out}")
+    else:
+        print(text)
+
+
+def cmd_apply(args):
+    save = _load(args.file)
+    with open(args.json, encoding="utf-8") as f:
+        data = json.load(f)
+    save.apply_json(data)
+    out = args.out or args.file
+    _save(save, out)
+
+
+def cmd_set(args):
+    save = _load(args.file)
+    for pair in args.assignment:
+        if "=" not in pair:
+            raise SystemExit(f"参数格式应为 路径=值：{pair}")
+        path, value = pair.split("=", 1)
+        old = _walk(save.to_json()["entries"], path)
+        new = _coerce(old, value)
+        _assign(save.entries, path, new)
+        print(f"{path}: {old!r} -> {new!r}")
+    _save(save, args.out or args.file)
+
+
+UNLOCK_BITS = {
+    "read": 0,          # 收藏品碎片已读
+    "songs": 1,         # 单曲解锁
+    "collections": 2,   # 收藏品
+    "illustration": 3,  # 曲绘
+    "avatar": 4,        # 头像
+}
+
+
+def cmd_unlock(args):
+    save = _load(args.file)
+    p = save.progress
+    if args.chapter8:
+        p["chapter8UnlockBegin"] = True
+        p["chapter8UnlockSecondPhase"] = True
+        p["chapter8Passed"] = True
+        p["chapter8SongUnlocked"] = 0b111111
+        print("第八章：已全部解锁")
+    if args.chapter9:
+        if not p.get("chapter8Passed"):
+            raise SystemExit("第九章依赖第八章通关，请先加 --chapter8")
+        if p.get("_version", 0) < 5:
+            raise SystemExit("当前 gameProgress 版本不支持第九章")
+        p["chapter9UnlockBegin"] = True
+        p["chapter9SongUnlocked"] = 0b111111
+        p["chapter9SecretChallengeLifeTier"] = 4
+        if not p.get("chapter9SecretPassword"):
+            p["chapter9SecretPassword"] = "0"
+        print("第九章表层：已全部解锁（密码请自行在游戏内填写）")
+    if args.chapter9p2:
+        if p.get("_version", 0) < 6:
+            raise SystemExit("当前 gameProgress 版本不支持第九章里层")
+        p["chapter9Phase2Begin"] = True
+        p["chapter9Phase2SongUnlocked"] = 0b111111
+        p["chapter9Phase2Step"] = 4
+        p["c9BaselineChallengeReached"] = True
+        print("第九章里层：已全部解锁")
+
+    if args.keys:
+        wanted = {UNLOCK_BITS[k] for k in args.keys.split(",") if k in UNLOCK_BITS}
+        for item in save.keys.get("keyList", []):
+            t = list(item["type"])
+            for b in wanted:
+                t[b] = 1
+            flags = list(item.get("flags") or [])
+            need = sum(t)
+            if len(flags) < need:
+                flags += [1] * (need - len(flags))
+            item["type"] = t
+            item["flags"] = flags[:need]
+        print(f"已置位 {len(save.keys.get('keyList', []))} 个 Key：{args.keys}")
+
+    _save(save, args.out or args.file)
+
+
+def cmd_cloud_fetch(args):
+    result = cloud.fetch(args.token, args.intl)
+    out = args.out or "game_record.dat"
+    with open(out, "wb") as f:
+        f.write(result["data"])
+    p = result["profile"]
+    print(f"昵称      {p.get('nickname')}")
+    print(f"更新时间  {p.get('updatedAt')}")
+    print(f"版本      {p.get('summary', {}).get('gameVersion')} / RKS {p.get('summary', {}).get('rks')}")
+    print(f"已保存到  {out}")
+
+
+def cmd_cloud_upload(args):
+    save = _load(args.file)
+    info = cloud.profile(args.token, args.intl)
+    result = cloud.fetch(args.token, args.intl)
+    ctx = {
+        "userObjectId": info["objectId"],
+        "saveObjectId": result["saveObjectId"],
+        "summary": result["summaryRaw"],
+    }
+    print(f"目标账号：{info.get('nickname')}")
+    res = cloud.upload(args.token, args.intl, save.to_bytes(), save, ctx)
+    print(f"上传完成，回读校验：{'通过' if res['verified'] else '未执行'}")
+    print(f"新存档 objectId：{res['saveObjectId']}")
+
+
+def cmd_gui(args):
+    from .server import serve
+    serve(args.port, not args.no_browser)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="phisave", description="Phigros 云存档读写工具")
+    parser.add_argument("--version", action="version", version=cloud.APP_VERSION)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("info", help="查看存档概要")
+    p.add_argument("file")
+    p.set_defaults(func=cmd_info)
+
+    p = sub.add_parser("dump", help="导出为 JSON")
+    p.add_argument("file")
+    p.add_argument("-o", "--out")
+    p.set_defaults(func=cmd_dump)
+
+    p = sub.add_parser("apply", help="用 JSON 覆盖存档")
+    p.add_argument("file")
+    p.add_argument("json")
+    p.add_argument("-o", "--out")
+    p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("set", help="按路径修改字段，例如 gameProgress.money.3=999")
+    p.add_argument("file")
+    p.add_argument("assignment", nargs="+")
+    p.add_argument("-o", "--out")
+    p.set_defaults(func=cmd_set)
+
+    p = sub.add_parser("unlock", help="批量解锁")
+    p.add_argument("file")
+    p.add_argument("--chapter8", action="store_true")
+    p.add_argument("--chapter9", action="store_true")
+    p.add_argument("--chapter9p2", action="store_true")
+    p.add_argument("--keys", help="逗号分隔：read,songs,collections,illustration,avatar")
+    p.add_argument("-o", "--out")
+    p.set_defaults(func=cmd_unlock)
+
+    p = sub.add_parser("fetch", help="从云端下载存档")
+    p.add_argument("--token", required=True)
+    p.add_argument("--intl", action="store_true")
+    p.add_argument("-o", "--out")
+    p.set_defaults(func=cmd_cloud_fetch)
+
+    p = sub.add_parser("upload", help="上传存档到云端（谨慎）")
+    p.add_argument("file")
+    p.add_argument("--token", required=True)
+    p.add_argument("--intl", action="store_true")
+    p.set_defaults(func=cmd_cloud_upload)
+
+    p = sub.add_parser("gui", help="启动图形界面")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(func=cmd_gui)
+
+    args = parser.parse_args(argv)
+    try:
+        args.func(args)
+    except cloud.CloudError as exc:
+        raise SystemExit(f"云端错误：{exc}")
+    except (KeyError, IndexError, ValueError) as exc:
+        raise SystemExit(f"出错：{exc}")
+
+
+if __name__ == "__main__":
+    main()
