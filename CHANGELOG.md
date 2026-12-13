@@ -6,9 +6,20 @@
 ## [Unreleased]
 
 ### 计划中
-- Python 界面补齐「改动预览」页（C 版已有）
-- C 版上传后回读 MD5 校验、云端无记录时新建
-- C 版成绩表同步支持批量勾选
+- C 版上传时云端无记录可新建（首次不必先在游戏里同步）
+- C 版 Key flags 可编辑、窗口缩放重排
+
+## [1.4.0] - 2026-12-13
+
+### 新增
+- Python 端补齐**改动预览**页：当前存档与打开时的原始文件逐项对比，按剧情进度 /
+  收藏 Key / 成绩记录 / 游戏设置 / 玩家资料分组，附 RKS 前后值；最多列出 20 条成绩改动
+- 新增 `phisave/diff.py` 与 `POST /api/diff`；浮点按 float32 精度放宽容差，
+  避免「没改过」的字段被误报
+
+### 修复
+- C 版上传后补上**回读 MD5 校验**：下载新文件比对，不一致直接报错，
+  不再出现「指针已切换但文件是坏的」这种情况
 
 ## [1.3.0] - 2026-12-13
 
@@ -66,7 +77,8 @@
 - 一致性检查、原始备份、无损往返
 - `docs/format.md` 完整二进制规格
 
-[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.4.0
 [1.3.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.3.0
 [1.2.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.2.0
 [1.1.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.1.0

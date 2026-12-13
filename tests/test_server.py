@@ -131,6 +131,39 @@ def test_revert_returns_original(http_server, demo_bytes):
     assert original == demo_bytes
 
 
+def test_diff_empty_after_open(http_server, demo_bytes):
+    base, token = http_server
+    opened = json.loads(_post(base + "/api/open", demo_bytes, token=token)[1])
+    body = json.dumps({"sid": opened["sid"], "save": opened["save"]}).encode()
+    status, result = _post(base + "/api/diff", body, token=token)
+    assert status == 200
+    assert json.loads(result)["total"] == 0
+
+
+def test_diff_reports_change(http_server, demo_bytes):
+    base, token = http_server
+    opened = json.loads(_post(base + "/api/open", demo_bytes, token=token)[1])
+    sid = opened["sid"]
+
+    # 模拟前端内存里的改动（不需要先 build）
+    entries = json.loads(json.dumps(opened["save"]))
+    entries["gameProgress"]["money"] = [7, 7, 7, 7, 7]
+
+    status, body = _post(base + "/api/diff",
+                         json.dumps({"sid": sid, "save": entries}).encode(), token=token)
+    assert status == 200
+    result = json.loads(body)
+    assert result["total"] > 0
+    labels = [i["label"] for g in result["groups"] for i in g["items"]]
+    assert any("货币" in label for label in labels)
+
+
+def test_diff_requires_token(http_server):
+    base, _ = http_server
+    status, _ = _post(base + "/api/diff", b'{"sid": "x"}')
+    assert status == 403
+
+
 def test_bad_save_returns_422(http_server):
     base, token = http_server
     status, _ = _post(base + "/api/open", b"garbage", token=token)

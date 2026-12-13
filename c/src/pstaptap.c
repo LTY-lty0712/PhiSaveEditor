@@ -765,10 +765,45 @@ int ps_cloud_upload(const char *session, int intl, const ps_cloud_meta *meta,
         char msg[300];
         snprintf(msg, sizeof(msg), "更新云存档记录失败（HTTP %d）", sr.status);
         set_err(err, errlen, msg);
-    } else if (out_url && urlcap > 0 && file_url[0]) {
+    }
+    ps_http_free(&sr);
+
+    /* 7) 回读校验：把刚上传的文件下载回来比 MD5。
+       指针这时候已经切过去了，校验失败说明云端可能是坏档，必须报错让用户重传，
+       不能假装成功（Python 版 cloud.upload() 有同样的检查）。 */
+    if (ok && file_url[0]) {
+        ps_http vr;
+        if (ps_http_do("GET", file_url, NULL, 0, NULL, hdr, &vr, err, errlen) != 0) {
+            ok = 0;
+        } else {
+            if (vr.status != 200) {
+                char msg[300];
+                snprintf(msg, sizeof(msg), "回读校验失败：下载新文件返回 HTTP %d", vr.status);
+                set_err(err, errlen, msg);
+                ok = 0;
+            } else {
+                char back[33];
+                ps_md5_hex((const uint8_t *)vr.body, vr.len, back);
+                if (vr.len != len || strcmp(back, md5hex) != 0) {
+                    char msg[300];
+                    snprintf(msg, sizeof(msg),
+                             "回读校验失败：云端 %d 字节 / 本地 %d 字节，MD5 不一致",
+                             (int)vr.len, (int)len);
+                    set_err(err, errlen, msg);
+                    ok = 0;
+                } else {
+                    logf_("upload verify OK: %d bytes md5=%s", (int)len, md5hex);
+                }
+            }
+            ps_http_free(&vr);
+        }
+    } else if (ok) {
+        logf_("upload verify skipped: 服务端未返回文件 URL");
+    }
+
+    if (ok && out_url && urlcap > 0 && file_url[0]) {
         strncpy(out_url, file_url, (size_t)urlcap - 1);
         out_url[urlcap - 1] = 0;
     }
-    ps_http_free(&sr);
     return ok ? 0 : -1;
 }

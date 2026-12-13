@@ -62,6 +62,8 @@
     rec: { q: "", diff: "IN", only: false, sort: "index", sel: new Set(), bs: "", ba: "" },
     keys: { q: "", limit: 80 },
     jsonDraft: null,
+    diff: null,
+    diffLoading: false,
   };
 
   /* ------------------------------------------------------------------ */
@@ -244,6 +246,8 @@
     state.view = "overview";
     state.jsonDraft = null;
     state.rec.sel.clear();
+    state.diff = null;
+    state.diffLoading = false;
     render();
   }
 
@@ -361,6 +365,7 @@
     ["settings", "游戏设置", "⚙"],
     ["profile", "玩家资料", "☺"],
     ["json", "原始数据", "{}"],
+    ["diff", "改动预览", "⇄"],
   ];
 
   function renderNav() {
@@ -450,6 +455,7 @@
     settings: ["游戏设置", "判定、音量、延迟等本机设置"],
     profile: ["玩家资料", "签名、头像与背景"],
     json: ["原始数据", "直接编辑完整的存档结构"],
+    diff: ["改动预览", "当前存档与打开时的原始文件逐项对比"],
   };
 
   function viewEmpty() {
@@ -1307,6 +1313,79 @@
     </div>`;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* 视图：改动预览                                                       */
+  /* ------------------------------------------------------------------ */
+
+  async function loadDiff() {
+    if (!state.sid) return;
+    state.diffLoading = true;
+    state.diff = null;
+    if (state.view === "diff") render(false);
+    try {
+      const res = await api("/api/diff", { sid: state.sid, save: state.save });
+      state.diff = await res.json();
+    } catch (e) {
+      state.diff = { error: e.message, total: 0, groups: [], rks: { before: 0, after: 0 } };
+    }
+    state.diffLoading = false;
+    if (state.view === "diff") render(false);
+  }
+
+  function viewDiff() {
+    if (state.diffLoading) {
+      return `<div class="card"><div class="sub">正在比对当前存档与原始文件……</div></div>`;
+    }
+    if (!state.diff) {
+      return `<div class="card"><div class="sub">还没有比对结果，稍等或点「重新比对」。</div></div>`;
+    }
+    if (state.diff.error) {
+      return `<div class="card"><div class="sub">比对失败：${esc(state.diff.error)}</div></div>`;
+    }
+
+    const d = state.diff;
+    const head = `
+      <div class="card tight" style="margin-bottom:16px">
+        <div class="row" style="gap:14px;flex-wrap:wrap;align-items:baseline">
+          <span class="small ${d.total ? "" : "muted"}">
+            ${d.total ? `共 <b class="mono accent">${d.total}</b> 处改动` : "没有改动"}
+          </span>
+          <span class="small muted">·</span>
+          <span class="small muted">RKS
+            <b class="mono">${d.rks.before.toFixed(4)}</b> →
+            <b class="mono ${d.rks.after > d.rks.before ? "up" : d.rks.after < d.rks.before ? "down" : ""}">${d.rks.after.toFixed(4)}</b>
+          </span>
+          <div style="flex:1"></div>
+          <button class="btn sm ghost" data-act="diff-reload">重新比对</button>
+        </div>
+      </div>`;
+
+    if (!d.total) {
+      return head + `
+        <div class="card">
+          <div class="sub">当前存档与打开时的原始文件完全一致。改点什么再回来看，这里会逐项列出「旧值 → 新值」。</div>
+        </div>`;
+    }
+
+    const groups = d.groups.map((g) => `
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-h">
+          <div><h2>${esc(g.title)}</h2><div class="sub">${g.items.length} 项</div></div>
+        </div>
+        <div class="difflist">
+          ${g.items.map((i) => `
+            <div class="diffrow">
+              <span class="dlabel">${esc(i.label)}</span>
+              <span class="dold mono">${esc(i.before)}</span>
+              <span class="darrow">→</span>
+              <span class="dnew mono">${esc(i.after)}</span>
+            </div>`).join("")}
+        </div>
+      </div>`).join("");
+
+    return head + groups;
+  }
+
   const VIEWS = {
     overview: viewOverview,
     story: viewStory,
@@ -1317,6 +1396,7 @@
     settings: viewSettings,
     profile: viewProfile,
     json: viewJson,
+    diff: viewDiff,
   };
 
   /* ------------------------------------------------------------------ */
@@ -1335,9 +1415,14 @@
       if (!state.save) return;
       state.view = arg;
       state.jsonDraft = null;
-      render();
+      if (arg === "diff") {
+        loadDiff();          // 内部会先渲染「正在比对」
+      } else {
+        render();
+      }
       $("#view").scrollTop = 0;
     },
+    "diff-reload"() { loadDiff(); },
     export: exportSave,
     backup: downloadOriginal,
     step(el, arg) {

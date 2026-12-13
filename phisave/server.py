@@ -11,7 +11,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import cloud, meta
+from . import cloud, diff, meta
 from ._version import __version__
 from .model import SaveFile, SaveFormatError
 
@@ -103,6 +103,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_build()
             if path == "/api/revert":
                 return self._api_revert()
+            if path == "/api/diff":
+                return self._api_diff()
             if path == "/api/cloud/fetch":
                 return self._api_cloud_fetch()
             if path == "/api/cloud/upload":
@@ -168,6 +170,19 @@ class Handler(BaseHTTPRequestHandler):
         name = sess.get("name") or "game_record.dat"
         self._send(200, sess["original"], "application/octet-stream",
                    {"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}"})
+
+    def _api_diff(self):
+        """原始存档 vs 前端当前内存里的存档。
+
+        改动只存在于浏览器内存，服务端会话里还是打开时的快照，所以这里必须
+        接收前端传来的 entries，否则永远比出「没有改动」。
+        """
+        data = self._json_body()
+        sess = _get_session(data["sid"])
+        base = SaveFile.from_bytes(sess["original"], sess.get("name") or "")
+        cur = SaveFile()
+        cur.entries = data.get("save") or sess["save"].entries
+        self._json(diff.diff_saves(base, cur))
 
     def _api_cloud_profile(self):
         data = self._json_body()

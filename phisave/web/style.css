@@ -334,6 +334,21 @@ th.selcol, td.selcol { width: 38px; padding-left: 12px; padding-right: 0; text-a
 tbody tr.row-sel { background: rgba(139, 92, 246, .12); }
 tbody tr.row-sel:hover { background: rgba(139, 92, 246, .17); }
 
+/* 改动预览 */
+.difflist { display: flex; flex-direction: column; }
+.diffrow {
+  display: grid; grid-template-columns: minmax(160px, 1fr) minmax(130px, auto) 20px minmax(130px, auto);
+  gap: 12px; align-items: baseline;
+  padding: 8px 0; border-bottom: 1px solid var(--line-soft); font-size: 12.8px;
+}
+.diffrow:last-child { border-bottom: 0; }
+.dlabel { color: var(--text); }
+.dold { color: var(--muted); text-align: right; text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, .25); }
+.darrow { color: var(--muted); text-align: center; }
+.dnew { color: var(--accent); text-align: right; }
+.up { color: #f87171; }
+.down { color: #4ade80; }
+
 .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); gap: 2px; }
 .seg button {
   appearance: none; border: 0; background: transparent; color: var(--muted);
