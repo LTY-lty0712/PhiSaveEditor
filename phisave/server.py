@@ -11,7 +11,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import cloud, diff, meta
+from . import cloud, csvio, diff, meta
 from ._version import __version__
 from .model import SaveFile, SaveFormatError
 
@@ -105,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_revert()
             if path == "/api/diff":
                 return self._api_diff()
+            if path == "/api/records/export":
+                return self._api_records_export()
+            if path == "/api/records/import":
+                return self._api_records_import()
             if path == "/api/cloud/fetch":
                 return self._api_cloud_fetch()
             if path == "/api/cloud/upload":
@@ -183,6 +187,24 @@ class Handler(BaseHTTPRequestHandler):
         cur = SaveFile()
         cur.entries = data.get("save") or sess["save"].entries
         self._json(diff.diff_saves(base, cur))
+
+    def _api_records_export(self):
+        data = self._json_body()
+        _get_session(data["sid"])
+        cur = SaveFile()
+        cur.entries = data.get("save") or {}
+        body = csvio.records_to_csv(cur).encode("utf-8")
+        self._send(200, body, "text/csv; charset=utf-8", {
+            "Content-Disposition": "attachment; filename*=UTF-8''records.csv",
+        })
+
+    def _api_records_import(self):
+        data = self._json_body()
+        _get_session(data["sid"])
+        cur = SaveFile()
+        cur.entries = data.get("save") or {}
+        result = csvio.apply_csv(cur, data.get("csv") or "")
+        self._json({"save": cur.entries, **result})
 
     def _api_cloud_profile(self):
         data = self._json_body()

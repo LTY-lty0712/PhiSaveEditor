@@ -8,6 +8,15 @@
 ### 计划中
 - C 版上传时云端无记录可新建（首次不必先在游戏里同步）
 - C 版 Key flags 可编辑、窗口缩放重排
+- 定数表在线更新
+
+## [1.5.0] - 2026-12-13
+
+### 新增
+- 成绩表 **CSV 导入导出**：导出 324 首曲目 × 4 难度的分数 / ACC / FC，
+  可在 Excel 里改完再导回。空单元格表示「这一项不动」，所以能只填要改的格子
+- 导出带 UTF-8 BOM，Excel 直接打开不乱码
+- 导入只统计真正变化的行（原样导回显示「已更新 0 首」），ACC 按 4 位小数容差比较
 
 ## [1.4.0] - 2026-12-13
 
@@ -77,7 +86,8 @@
 - 一致性检查、原始备份、无损往返
 - `docs/format.md` 完整二进制规格
 
-[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.5.0
 [1.4.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.4.0
 [1.3.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.3.0
 [1.2.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.2.0

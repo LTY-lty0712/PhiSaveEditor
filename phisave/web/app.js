@@ -1022,6 +1022,8 @@
         <button class="btn sm ghost" data-act="bulk-phi">全部 Φ</button>
         <button class="btn sm ghost" data-act="bulk-clear">清除成绩</button>
         <div style="flex:1"></div>
+        <button class="btn sm ghost" data-act="csv-export">导出 CSV</button>
+        <button class="btn sm ghost" data-act="csv-import">导入 CSV</button>
         <button class="btn sm ghost" data-act="sel-all">全选筛选结果</button>
         <button class="btn sm ghost" data-act="sel-none" ${nSel ? "" : "disabled"}>清空选择</button>
       </div>
@@ -1532,6 +1534,37 @@
     "sel-none"() {
       state.rec.sel.clear();
       syncSelRows();
+    },
+    async "csv-export"() {
+      try {
+        const res = await api("/api/records/export", { sid: state.sid, save: state.save });
+        download(await res.blob(), "records.csv");
+        toast("已导出成绩表 CSV", "ok");
+      } catch (e) {
+        toast(e.message, "bad");
+      }
+    },
+    "csv-import"() {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".csv,text/csv";
+      inp.onchange = async () => {
+        const f = inp.files[0];
+        if (!f) return;
+        try {
+          const text = await f.text();
+          const res = await api("/api/records/import", { sid: state.sid, save: state.save, csv: text });
+          const data = await res.json();
+          state.save = data.save;
+          touch(); render(false);
+          const bad = (data.errors || []).length;
+          toast(`已更新 ${data.updated} 首` + (bad ? `，${bad} 行没导入` : ""), bad ? "" : "ok");
+          if (bad) console.warn("CSV 导入问题：", data.errors);
+        } catch (e) {
+          toast(e.message, "bad");
+        }
+      };
+      inp.click();
     },
     bit(el, arg) {
       const [path, count, idx] = arg.split(":");

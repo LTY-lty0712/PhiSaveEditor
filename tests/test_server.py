@@ -164,6 +164,44 @@ def test_diff_requires_token(http_server):
     assert status == 403
 
 
+def test_records_csv_export(http_server, demo_bytes):
+    base, token = http_server
+    opened = json.loads(_post(base + "/api/open", demo_bytes, token=token)[1])
+    status, body = _post(base + "/api/records/export",
+                         json.dumps({"sid": opened["sid"], "save": opened["save"]}).encode(),
+                         token=token)
+    assert status == 200
+    text = body.decode("utf-8")
+    assert text.startswith("\ufeff")
+    assert "song_id,song_name" in text
+    assert len(text.splitlines()) == len(opened["save"]["gameRecord"]["records"]) + 1
+
+
+def test_records_csv_import(http_server, demo_bytes):
+    base, token = http_server
+    opened = json.loads(_post(base + "/api/open", demo_bytes, token=token)[1])
+    sid = opened["sid"]
+    first = opened["save"]["gameRecord"]["records"][0]["name"]
+
+    payload = {"sid": sid, "save": opened["save"],
+               "csv": f"song_id,IN_score,IN_acc\r\n{first},654321,88.5\r\n"}
+    status, body = _post(base + "/api/records/import",
+                         json.dumps(payload).encode(), token=token)
+    assert status == 200
+    result = json.loads(body)
+    assert result["updated"] == 1
+    assert result["errors"] == []
+
+    rec = next(r for r in result["save"]["gameRecord"]["records"] if r["name"] == first)
+    assert rec["levels"]["IN"]["score"] == 654321
+
+
+def test_records_csv_requires_token(http_server):
+    base, _ = http_server
+    assert _post(base + "/api/records/export", b"{}")[0] == 403
+    assert _post(base + "/api/records/import", b"{}")[0] == 403
+
+
 def test_bad_save_returns_422(http_server):
     base, token = http_server
     status, _ = _post(base + "/api/open", b"garbage", token=token)
