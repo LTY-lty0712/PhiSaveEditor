@@ -16,13 +16,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # 显式列举：ubuntu-24.04 的 setup-python 已经没有 3.8 的构建，
+      # 3.8 只能挂在 ubuntu-22.04 上跑。
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.8", "3.13"]
-        exclude:
-          # macOS 的 3.8 在 arm 机器上要额外折腾，用 3.13 覆盖即可
-          - os: macos-latest
-            python: "3.8"
+        include:
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-22.04, python: "3.8" }
+          - { os: windows-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.8" }
+          - { os: macos-latest, python: "3.13" }
+
+    env:
+      # 终端里到处是中文，强制 UTF-8 免得 Windows 上炸编码
+      PYTHONIOENCODING: utf-8
 
     steps:
       - uses: actions/checkout@v4

@@ -9,6 +9,7 @@ import sys
 
 from . import cloud, meta
 from ._version import __version__ as APP_VERSION
+from .console import setup_utf8
 from .model import DIFFS, SaveFile
 
 
@@ -244,6 +245,7 @@ def cmd_gui(args):
 
 
 def main(argv=None):
+    setup_utf8()
     parser = argparse.ArgumentParser(prog="phisave", description="Phigros 云存档读写工具")
     parser.add_argument("--version", action="version", version=f"%(prog)s {APP_VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)

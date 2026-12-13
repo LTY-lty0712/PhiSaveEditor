@@ -41,7 +41,17 @@ def read_version() -> str:
     return m.group(1)
 
 
+def _utf8_stdout() -> None:
+    """Windows 控制台默认 cp1252，打印中文会 UnicodeEncodeError。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list) -> int:
+    _utf8_stdout()
     version = read_version()
     body = TEMPLATE.format(v=version)
 

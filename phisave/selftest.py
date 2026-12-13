@@ -220,6 +220,9 @@ def check_bit_packing() -> list[str]:
 
 
 if __name__ == "__main__":
+    from .console import setup_utf8
+
+    setup_utf8()
     errs = check_bit_packing() + check_roundtrip()
     if errs:
         print("自检失败：")
