@@ -244,6 +244,47 @@ def cmd_gui(args):
     serve(args.port, not args.no_browser)
 
 
+def cmd_meta_status(args):
+    from . import metaupdate
+
+    st = metaupdate.status()
+    where = "导入的表" if st["source"] == "cache" else "内置表"
+    print(f"当前曲库：{where}（{st['rows']} 首）")
+    print(f"文件位置：{st['path']}")
+    if st["source"] == "cache":
+        if st["url"]:
+            print(f"导入来源：{st['url']}")
+        if st["installed_at"]:
+            import time as _t
+
+            print("导入时间：" + _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(st["installed_at"])))
+        print("回退到内置表：phisave meta reset")
+
+
+def cmd_meta_update(args):
+    from . import metaupdate
+
+    try:
+        info = metaupdate.install(args.url)
+    except metaupdate.MetaError as exc:
+        raise SystemExit(f"曲库更新失败：{exc}")
+    print(f"已导入 {info['rows']} 首曲目")
+    print(f"来源：{info['source']}")
+    print(f"缓存：{meta.CACHE_CSV}")
+    print("下次启动（或刷新界面）就生效。")
+
+
+def cmd_meta_reset(args):
+    from . import metaupdate
+
+    try:
+        removed = metaupdate.reset()
+    except metaupdate.MetaError as exc:
+        raise SystemExit(f"回退失败：{exc}")
+    print("已删除导入的曲库，回到内置表" if removed else "本来就在用内置表，无需回退")
+    print(f"当前曲库：{len(meta.songs())} 首")
+
+
 def main(argv=None):
     setup_utf8()
     parser = argparse.ArgumentParser(prog="phisave", description="Phigros 云存档读写工具")
@@ -296,6 +337,19 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_gui)
+
+    p = sub.add_parser("meta", help="曲库（定数表）：查看 / 更新 / 回退")
+    msub = p.add_subparsers(dest="meta_cmd", required=True)
+
+    m = msub.add_parser("status", help="看当前用的是内置表还是导入的表")
+    m.set_defaults(func=cmd_meta_status)
+
+    m = msub.add_parser("update", help="从 URL 或本地文件导入一份 songs.csv")
+    m.add_argument("--url", required=True, help="http(s):// 地址，或本地 csv 路径")
+    m.set_defaults(func=cmd_meta_update)
+
+    m = msub.add_parser("reset", help="删掉导入的表，退回内置曲库")
+    m.set_defaults(func=cmd_meta_reset)
 
     args = parser.parse_args(argv)
     try:

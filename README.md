@@ -250,6 +250,12 @@ python -m phisave unlock game_record.dat --keys songs,illustration,avatar
 # 云端
 python -m phisave fetch  --token "r:xxxx" -o game_record.dat
 python -m phisave upload game_record.dat --token "r:xxxx"
+
+# 曲库（定数表）
+python -m phisave meta status
+python -m phisave meta update --url https://example.com/songs.csv
+python -m phisave meta update --url ./本地曲库.csv
+python -m phisave meta reset
 ```
 
 路径语法就是 JSON 路径：`gameProgress.money.4`、`gameRecord.records[12].levels.IN.score`、`gameKey.keyList[3].type.1`。
@@ -263,12 +269,14 @@ phisave/
 ├── aes.py        纯 Python 的 AES-256-CBC（有 cryptography / pycryptodome 时自动优先用）
 ├── codec.py      位打包布尔、varshort、string 等原语
 ├── model.py      5 个条目的结构定义 + ZIP 封装 + 一致性检查
-├── meta.py       曲目定数表与 RKS 计算
+├── meta.py       曲目定数表与 RKS 计算（优先用导入的缓存，其次内置表）
+├── metaupdate.py 曲库在线更新：下载 / 校验 / 缓存 / 回退
 ├── cloud.py      LeanCloud 读写 + summary 重建 + 上传回读校验
 ├── server.py     本地 HTTP 服务（127.0.0.1）
 └── cli.py        命令行
     web/          界面（原生 JS，无构建步骤），随包分发
     data/         songs.csv 329 首曲目（名称与定数）+ chapters.json 章节映射
+                  songs.csv 可用 `phisave meta update` 换掉，缓存到 ~/.phisave/songs.csv
 c/                C 语言重写 + Win32 原生界面（见 c/README.md）
 samples/          一份伪造的演示存档，可以直接拖进界面体验
 tests/            pytest 用例（离线运行，不碰真实存档）

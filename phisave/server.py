@@ -11,7 +11,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import cloud, csvio, diff, meta
+from . import cloud, csvio, diff, meta, metaupdate
 from ._version import __version__
 from .model import SaveFile, SaveFormatError
 
@@ -87,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"songs": meta.songs(), "chapters": meta.chapters()})
             if path == "/api/health":
                 return self._json({"ok": True})
+            if path == "/api/meta/status":
+                return self._json(metaupdate.status())
             return self._static(path)
         except Exception:
             traceback.print_exc()
@@ -115,14 +117,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_cloud_upload()
             if path == "/api/cloud/profile":
                 return self._api_cloud_profile()
+            if path == "/api/meta/update":
+                return self._api_meta_update()
+            if path == "/api/meta/reset":
+                return self._api_meta_reset()
             return self._error("未知接口", 404)
         except SaveFormatError as exc:
             self._error(str(exc), 422)
         except cloud.CloudError as exc:
             self._error(str(exc), 400)
+        except metaupdate.MetaError as exc:
+            self._error(str(exc), 400)
         except Exception as exc:
             traceback.print_exc()
             self._error(str(exc) or "未知错误", 500)
+
+    # -- 曲库 -------------------------------------------------------------
+    def _api_meta_update(self):
+        data = self._json_body()
+        url = (data.get("url") or "").strip()
+        if not url:
+            return self._error("请填写曲库地址或本地文件路径", 400)
+        info = metaupdate.install(url)
+        self._json({**info, "status": metaupdate.status()})
+
+    def _api_meta_reset(self):
+        removed = metaupdate.reset()
+        self._json({"removed": removed, "status": metaupdate.status()})
 
     # -- 静态文件 ---------------------------------------------------------
     def _static(self, path: str):

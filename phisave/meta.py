@@ -12,26 +12,83 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _DATA = os.path.join(_HERE, "data")
 _CSV = os.path.join(_DATA, "songs.csv")
 
+#: 用户导入的曲库缓存。存在就用它，删掉就退回内置表。
+#: 路径放在这里是为了避免 meta ←→ metaupdate 循环导入。
+HOME = os.environ.get("PHISAVE_HOME") or os.path.join(os.path.expanduser("~"), ".phisave")
+CACHE_CSV = os.path.join(HOME, "songs.csv")
+CACHE_META = os.path.join(HOME, "songs.json")
+
 _songs: list[dict] | None = None
 _index: dict[str, dict] | None = None
+_source: str = "builtin"
+
+
+def reload() -> None:
+    """丢掉内存里的曲库，下次访问重新读盘。导入/回退曲库后必须调一次。"""
+    global _songs, _index, _source
+    _songs = None
+    _index = None
+    _source = "builtin"
+
+
+def source() -> str:
+    """``cache`` 表示用的是用户导入的表，``builtin`` 表示内置表。"""
+    songs()  # 触发一次加载，_source 才有值
+    return _source
 
 
 def songs() -> list[dict]:
-    global _songs
+    global _songs, _source
     if _songs is None:
+        path = CACHE_CSV if os.path.exists(CACHE_CSV) else _CSV
+        _source = "cache" if path == CACHE_CSV else "builtin"
         rows: list[dict] = []
-        if os.path.exists(_CSV):
-            with open(_CSV, encoding="utf-8") as f:
-                for row in csv.DictReader(f):
-                    rows.append({
-                        "id": row["id"],
-                        "name": row.get("name") or row["id"],
-                        "EZ": _num(row.get("EZ")),
-                        "HD": _num(row.get("HD")),
-                        "IN": _num(row.get("IN")),
-                        "AT": _num(row.get("AT")),
-                    })
+        if os.path.exists(path):
+            try:
+                with open(path, encoding="utf-8-sig") as f:
+                    for row in csv.DictReader(f):
+                        sid = (row.get("id") or "").strip()
+                        if not sid:
+                            continue
+                        rows.append({
+                            "id": sid,
+                            "name": row.get("name") or sid,
+                            "EZ": _num(row.get("EZ")),
+                            "HD": _num(row.get("HD")),
+                            "IN": _num(row.get("IN")),
+                            "AT": _num(row.get("AT")),
+                        })
+            except (OSError, csv.Error, KeyError):
+                # 缓存坏了就退回内置表，不要让整个程序起不来
+                if path == CACHE_CSV:
+                    return _load_builtin()
+                raise
+        # 缓存读出来一首都没有，八成是文件被改坏了，同样退回内置表
+        if path == CACHE_CSV and not rows:
+            return _load_builtin()
         _songs = rows
+    return _songs
+
+
+def _load_builtin() -> list[dict]:
+    global _songs, _source
+    _source = "builtin"
+    rows: list[dict] = []
+    if os.path.exists(_CSV):
+        with open(_CSV, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                sid = (row.get("id") or "").strip()
+                if not sid:
+                    continue
+                rows.append({
+                    "id": sid,
+                    "name": row.get("name") or sid,
+                    "EZ": _num(row.get("EZ")),
+                    "HD": _num(row.get("HD")),
+                    "IN": _num(row.get("IN")),
+                    "AT": _num(row.get("AT")),
+                })
+    _songs = rows
     return _songs
 
 

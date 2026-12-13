@@ -64,6 +64,7 @@
     jsonDraft: null,
     diff: null,
     diffLoading: false,
+    meta: null,
   };
 
   /* 撤销 / 重做
@@ -1327,6 +1328,33 @@
         ${slider("谱面延迟", "settings.soundOffset", -0.2, 0.2, 0.005, " s")}
         ${slider("按键缩放", "settings.noteScale", 0.5, 2, 0.01)}
       </div>
+    </div>
+    ${viewMetaCard()}`;
+  }
+
+  // 曲库（定数表）在线更新。不内置下载地址，由用户填 URL 或本地路径。
+  function viewMetaCard() {
+    const m = state.meta || {};
+    const where = m.source === "cache" ? "已导入" : "内置";
+    const when = m.installed_at
+      ? new Date(m.installed_at * 1000).toLocaleString()
+      : "";
+    return `<div class="card" style="margin-top:16px">
+      <div class="card-h"><div>
+        <h2>曲库（定数表）</h2>
+        <div class="sub">当前：${where} ${m.rows ? m.rows + " 首" : ""}${when ? " · 导入于 " + esc(when) : ""}</div>
+      </div></div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+        <input type="text" id="metaurl" placeholder="https://…/songs.csv 或本地 songs.csv 路径"
+               style="flex:1;min-width:260px" />
+        <button class="btn" data-act="meta-update">导入</button>
+        <button class="btn ghost" data-act="meta-reset"${m.source === "cache" ? "" : " disabled"}>退回内置</button>
+      </div>
+      <div class="hint" style="margin-top:10px">
+        游戏加了新曲而这里查不到时，导入一份新的 songs.csv 即可，不用重装。
+        需要包含 <code>id, name, EZ, HD, IN, AT</code> 列；导入前会整份校验，有一行不对就拒绝。
+        ${m.url ? "<br>上次导入来源：" + esc(m.url) : ""}
+      </div>
     </div>`;
   }
 
@@ -1378,6 +1406,23 @@
   /* ------------------------------------------------------------------ */
   /* 视图：改动预览                                                       */
   /* ------------------------------------------------------------------ */
+
+  async function loadMetaStatus() {
+    try {
+      state.meta = await (await fetch("/api/meta/status")).json();
+    } catch (e) {
+      state.meta = null;
+    }
+  }
+
+  // 曲库变了之后曲名、定数、RKS 都得重算，所以整份重新拉一遍
+  async function refreshSongs() {
+    const songs = await (await fetch("/api/songs")).json();
+    state.songs = songs.songs;
+    state.songMap = new Map(state.songs.map((s) => [s.id, s]));
+    state.chapters = songs.chapters || [];
+    state.diff = null;
+  }
 
   async function loadDiff() {
     if (!state.sid) return;
@@ -1485,6 +1530,34 @@
       $("#view").scrollTop = 0;
     },
     "diff-reload"() { loadDiff(); },
+    async "meta-update"() {
+      const inp = $("#metaurl");
+      const url = (inp && inp.value || "").trim();
+      if (!url) { toast("先填曲库地址或本地文件路径", "bad"); return; }
+      const btn = document.querySelector('[data-act="meta-update"]');
+      if (btn) { btn.disabled = true; btn.textContent = "导入中…"; }
+      try {
+        const r = await (await api("/api/meta/update", { url })).json();
+        state.meta = r.status;
+        await refreshSongs();
+        toast(`已导入 ${r.rows} 首曲目`, "ok");
+        render();
+      } catch (e) {
+        toast("导入失败：" + e.message, "bad");
+        if (btn) { btn.disabled = false; btn.textContent = "导入"; }
+      }
+    },
+    async "meta-reset"() {
+      try {
+        const r = await (await api("/api/meta/reset", {})).json();
+        state.meta = r.status;
+        await refreshSongs();
+        toast(r.removed ? "已退回内置曲库" : "本来就在用内置曲库", "ok");
+        render();
+      } catch (e) {
+        toast("回退失败：" + e.message, "bad");
+      }
+    },
     undo() { undo(); },
     redo() { redo(); },
     export: exportSave,
@@ -2104,6 +2177,7 @@
     state.songs = songs.songs;
     state.songMap = new Map(state.songs.map((s) => [s.id, s]));
     state.chapters = songs.chapters || [];
+    await loadMetaStatus();
     render();
   })();
 })();
