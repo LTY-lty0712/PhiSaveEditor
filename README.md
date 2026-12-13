@@ -146,6 +146,21 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 
 构建方式与踩坑记录见 [c/README.md](c/README.md)。
 
+### 不想装环境？直接下 Release
+
+[Releases](https://github.com/LTY-lty0712/PhiSaveEditor/releases) 里有三个包，按需取用：
+
+| 文件 | 说明 |
+| --- | --- |
+| `PhiSave-<ver>-win64.exe` | **C 版**，约 180 KB，静态链接，双击即用，不依赖任何运行库 |
+| `PhiSave-<ver>-portable.exe` | **Python 版便携包**，约 8 MB，单文件；双击开界面，带参数则按命令行子命令走 |
+| `phisave-<ver>-py3-none-any.whl` | 标准 wheel，`pip install` 后用 `phisave` 命令 |
+
+`SHA256SUMS.txt` 是上面三个的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
+
+> 便携包是 windowed 构建，没有独立控制台。在 cmd / PowerShell 里带参数运行时会附着到当前控制台；
+> 若在资源管理器里双击则直接开界面。
+
 ---
 
 ## 三、开始使用

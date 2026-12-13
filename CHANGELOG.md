@@ -9,6 +9,19 @@
 - C 版上传时云端无记录可新建（首次不必先在游戏里同步）
 - 定数表在线更新
 
+## [1.9.0] - 2026-12-13
+
+### 新增
+- **Release 自动化**：打 tag（`v1.9.0` 这种）就自动编译 C 版、打 wheel 与源码包、
+  打 PyInstaller 便携版，生成 `SHA256SUMS.txt` 并发布 Release，说明取自 CHANGELOG
+- 版本号以 tag 为准，与 `phisave/_version.py` 不一致时直接失败，避免发出错版本的包
+- **PyInstaller 便携版**：单文件约 8 MB，双击开界面，不装 Python 也能用；
+  带参数时按命令行子命令走，在 cmd / PowerShell 里会附着到当前控制台
+- C 版改为静态链接 + strip，约 180 KB
+
+### 修复
+- `pyproject.toml` 里去掉已弃用的 `License ::` classifier
+
 ## [1.8.0] - 2026-12-13
 
 ### 新增

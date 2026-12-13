@@ -1,0 +1,164 @@
+name: Release
+
+# 打 tag（v1.8.0 这种）就自动出包：
+#   PhiSave.exe            C 版原生 GUI（MinGW 静态编译，单文件）
+#   phisave-<ver>.tar.gz   源码包
+#   phisave-<ver>-py3-none-any.whl
+#   SHA256SUMS.txt         上面三个的校验和
+# 版本号以 tag 为准，必须和 phisave/_version.py 一致，否则直接失败。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（如 v1.8.0，必须已存在）"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 打包并发布
+    runs-on: windows-latest
+
+    env:
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 确定版本号并校验
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) VER="${TAG#v}" ;;
+            *)  echo "tag 必须以 v 开头：$TAG"; exit 1 ;;
+          esac
+          FILE_VER=$(python -c "import re,pathlib;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"',pathlib.Path('phisave/_version.py').read_text(encoding='utf-8')).group(1))")
+          echo "tag=$TAG  _version.py=$FILE_VER"
+          if [ "$VER" != "$FILE_VER" ]; then
+            echo "::error::tag 里的版本（$VER）与 phisave/_version.py（$FILE_VER）不一致"
+            exit 1
+          fi
+          python tools/gen_version.py --check
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: 安装 MinGW-w64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: 编译 C 版
+        shell: msys2 {0}
+        run: |
+          mkdir -p /c/Temp
+          export TMPDIR=/c/Temp TMP=/c/Temp TEMP=/c/Temp LC_ALL=C LANG=C
+          cd c
+          gcc -std=c11 -O2 -mwindows -static -s -o PhiSave.exe \
+              src/psaes.c src/pszip.c src/pscodec.c src/pssave.c \
+              src/psmeta.c src/psmeta_data.c \
+              src/pscrypto.c src/psjson.c src/pshttp.c src/pstaptap.c \
+              src/pscloud.c src/psdiff.c \
+              src/theme.c src/ui_owner.c src/ui_login.c \
+              src/views.c src/views2.c src/main.c \
+              -lcomctl32 -lcomdlg32 -lgdi32 -luser32 -lshell32 -lwinhttp
+          ls -l PhiSave.exe
+
+      - name: 打 Python 源码包与 wheel
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: 打 PyInstaller 便携版
+        shell: bash
+        run: |
+          python -m pip install pyinstaller
+          python -m PyInstaller --noconfirm --clean \
+            --distpath build/portable --workpath build/pyi/work \
+            packaging/phisave-portable.spec
+          ls -l build/portable
+
+      - name: 汇总产物并算校验和
+        id: assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.ver }}"
+          mkdir -p out
+          cp c/PhiSave.exe "out/PhiSave-$VER-win64.exe"
+          cp build/portable/PhiSave-Portable.exe "out/PhiSave-$VER-portable.exe"
+          cp dist/*.tar.gz dist/*.whl out/
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "---"
+          ls -l
+
+      - name: 从 CHANGELOG 取本版说明
+        id: notes
+        shell: bash
+        run: |
+          python - "${{ steps.ver.outputs.ver }}" > notes.md <<'PY'
+          import re, sys, pathlib
+          ver = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          # 抓 "## [ver]" 到下一个 "## [" 之间的内容
+          m = re.search(r"^## \[" + re.escape(ver) + r"\].*?$(.*?)(?=^## \[|\Z)",
+                        text, re.S | re.M)
+          if m:
+              body = m.group(1).strip()
+          else:
+              body = "_本版没有在 CHANGELOG.md 里写说明。_"
+          print(body)
+          PY
+          head -40 notes.md
+
+      - name: 创建 GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.ver.outputs.tag }}"
+          PRE=""
+          case "$TAG" in *-*) PRE="--prerelease" ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release 已存在，改为覆盖上传附件"
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* \
+              --title "PhiSave ${{ steps.ver.outputs.ver }}" \
+              --notes-file notes.md \
+              $PRE
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: out/*
+          retention-days: 7
