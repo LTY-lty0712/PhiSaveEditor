@@ -449,9 +449,17 @@ void view_records_build(ps_app *a)
     u8_to_w("应用修改", wt, 128);
     ui_button(a->hpage, wt, x + 428, y + 21, 100, 30, ID_BTN_APPLY, 1);
 
-    u8_to_w("ACC 用百分数；填 1000000 会自动置 FC 并把 ACC 设为 100", wt, 128);
-    ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE,
-           x + 548, y + 22, 440, 28, 0, th_f_small);
+    /* 提示文字按剩余宽度挑一个能放下的版本，窄窗口下不会顶出卡片右边缘 */
+    int avail = cw - 548 - 24;
+    const char *hint = NULL;
+    if (avail >= 430) hint = "ACC 用百分数；填 1000000 会自动置 FC 并把 ACC 设为 100";
+    else if (avail >= 190) hint = "填 1000000 会自动置 FC";
+    else if (avail >= 90) hint = "ACC 用百分数";
+    if (hint) {
+        u8_to_w(hint, wt, 128);
+        ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+               x + 548, y + 22, avail < 440 ? avail : 440, 28, 0, th_f_small);
+    }
 
     g_sel_rec = -1;
     g_sel_diff = -1;

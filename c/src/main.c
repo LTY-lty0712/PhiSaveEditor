@@ -362,6 +362,74 @@ static void layout(ps_app *a)
 }
 
 /* ------------------------------------------------------------------ */
+/* 缩放重排                                                           */
+/* ------------------------------------------------------------------ */
+
+#define TIMER_REFLOW 1
+
+/* 上一次建页时的内容区宽度，用来判断是否真的需要重排 */
+static int s_built_w = -1;
+
+static void set_scroll(int pos)
+{
+    RECT rc;
+    GetClientRect(g_app.hcontent, &rc);
+    int maxscroll = g_app.page_h - rc.bottom;
+    if (maxscroll < 0) maxscroll = 0;
+    if (pos < 0) pos = 0;
+    if (pos > maxscroll) pos = maxscroll;
+
+    g_app.scroll_y = pos;
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_POS;
+    si.nPos = pos;
+    SetScrollInfo(g_app.hcontent, SB_VERT, &si, TRUE);
+    if (g_app.hpage)
+        SetWindowPos(g_app.hpage, NULL, 0, -pos, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+
+/* 只改高度时不需要重建控件，刷新滚动条范围就够了 */
+static void sync_scroll(void)
+{
+    if (!g_app.hpage) return;
+    RECT rc;
+    GetClientRect(g_app.hcontent, &rc);
+    int need = g_app.page_h > rc.bottom ? g_app.page_h : rc.bottom;
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = need - 1;
+    si.nPage = (UINT)rc.bottom;
+    si.nPos = g_app.scroll_y;
+    SetScrollInfo(g_app.hcontent, SB_VERT, &si, TRUE);
+    ShowScrollBar(g_app.hcontent, SB_VERT, need > rc.bottom);
+}
+
+/* 内容区宽度变了就按新宽度重建一遍页面。
+   ui_refresh() 内部会先 ui_commit()，正在编辑的内容不会丢。 */
+static void reflow(void)
+{
+    if (!g_app.hpage) return;
+
+    RECT rc;
+    GetClientRect(g_app.hcontent, &rc);
+    if (rc.right == s_built_w) {
+        sync_scroll();
+        return;
+    }
+
+    int keep = g_app.scroll_y;
+    ui_refresh();
+    set_scroll(keep);
+}
+
+/* ------------------------------------------------------------------ */
 /* 视图切换                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -430,6 +498,8 @@ void ui_switch_view(int view)
     si.nPos = 0;
     SetScrollInfo(g_app.hcontent, SB_VERT, &si, TRUE);
     ShowScrollBar(g_app.hcontent, SB_VERT, need > vh);
+
+    s_built_w = vw;
 
     InvalidateRect(g_app.hwnd, NULL, TRUE);
 }
@@ -647,7 +717,17 @@ static LRESULT CALLBACK MainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SIZE:
         layout(&g_app);
+        /* 拖动过程中不断触发，等停下来再重排，避免边拖边重建控件 */
+        SetTimer(h, TIMER_REFLOW, 120, NULL);
         return 0;
+
+    case WM_TIMER:
+        if (wp == TIMER_REFLOW) {
+            KillTimer(h, TIMER_REFLOW);
+            reflow();
+            return 0;
+        }
+        break;
 
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
