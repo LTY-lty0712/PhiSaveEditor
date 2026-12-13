@@ -66,6 +66,59 @@
     diffLoading: false,
   };
 
+  /* 撤销 / 重做
+     每次用户手势（click / change）开始前抓一份存档快照，touch() 时如果状态
+     确实变了就压栈。这样不用在每个 handler 里手动记录。 */
+  const undoStack = [];
+  const redoStack = [];
+  const UNDO_LIMIT = 40;
+  let gestureBefore = null;
+  let lastCommitAt = 0;
+
+  function beginGesture() {
+    if (state.save) gestureBefore = JSON.stringify(state.save);
+  }
+
+  function commitGesture() {
+    if (!gestureBefore) return;
+    const after = JSON.stringify(state.save);
+    if (after === gestureBefore) { gestureBefore = null; return; }
+
+    // 拖动滑块会连续触发 change，400ms 内的连续改动合并成一步
+    const now = Date.now();
+    if (!(now - lastCommitAt < 400 && undoStack.length)) {
+      undoStack.push(gestureBefore);
+      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+    }
+    redoStack.length = 0;
+    lastCommitAt = now;
+    gestureBefore = null;
+  }
+
+  function afterHistoryJump() {
+    state.dirty = true;
+    state.diff = null;
+    state.rec.sel.clear();
+    gestureBefore = null;
+    render(false);
+  }
+
+  function undo() {
+    if (!undoStack.length) return toast("没有可撤销的操作");
+    redoStack.push(JSON.stringify(state.save));
+    state.save = JSON.parse(undoStack.pop());
+    afterHistoryJump();
+    toast("已撤销", "ok");
+  }
+
+  function redo() {
+    if (!redoStack.length) return toast("没有可重做的操作");
+    undoStack.push(JSON.stringify(state.save));
+    state.save = JSON.parse(redoStack.pop());
+    afterHistoryJump();
+    toast("已重做", "ok");
+  }
+
   /* ------------------------------------------------------------------ */
   /* 工具                                                                */
   /* ------------------------------------------------------------------ */
@@ -248,6 +301,10 @@
     state.rec.sel.clear();
     state.diff = null;
     state.diffLoading = false;
+    undoStack.length = 0;
+    redoStack.length = 0;
+    gestureBefore = null;
+    lastCommitAt = 0;
     render();
   }
 
@@ -295,6 +352,7 @@
   const P = () => state.save.gameProgress;
 
   function touch() {
+    commitGesture();
     state.dirty = true;
     syncHeader();
   }
@@ -409,6 +467,8 @@
     }
     actions.innerHTML = `
       ${state.dirty ? `<span class="badge warn">未导出</span>` : `<span class="badge ok">已同步</span>`}
+      <button class="btn sm ghost" data-act="undo" title="撤销（Ctrl+Z）" ${undoStack.length ? "" : "disabled"}>↶ 撤销</button>
+      <button class="btn sm ghost" data-act="redo" title="重做（Ctrl+Y）" ${redoStack.length ? "" : "disabled"}>↷ 重做</button>
       <button class="btn sm" data-act="backup">原始备份</button>
       ${state.cloud ? `<button class="btn sm" data-act="upload">上传云端</button>` : ""}
       <button class="btn primary" data-act="export">导出存档</button>
@@ -1425,6 +1485,8 @@
       $("#view").scrollTop = 0;
     },
     "diff-reload"() { loadDiff(); },
+    undo() { undo(); },
+    redo() { redo(); },
     export: exportSave,
     backup: downloadOriginal,
     step(el, arg) {
@@ -1781,6 +1843,7 @@
   document.addEventListener("change", (e) => {
     const el = e.target;
     if (!state.save) return;
+    beginGesture();
     if (el.dataset.act === "reconly") { state.rec.only = el.checked; render(false); return; }
 
     // 成绩表勾选：只改内存集合，原地刷新，不重绘整表
@@ -1887,7 +1950,7 @@
     if (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA") return;
     if (act === "reconly") { state.rec.only = el.checked; return render(false); }
     const fn = handlers[act];
-    if (fn) { e.preventDefault(); fn(el, el.dataset.arg, e); }
+    if (fn) { e.preventDefault(); beginGesture(); fn(el, el.dataset.arg, e); }
   });
 
   // 下拉框走 change 而不是 click
@@ -1919,10 +1982,20 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key === "s") {
       e.preventDefault();
       if (state.save) exportSave();
+      return;
     }
+    // 输入框里的 Ctrl+Z 留给浏览器做文本撤销
+    const tag = (e.target && e.target.tagName) || "";
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+    if (!ctrl || !state.save) return;
+
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
   });
 
   /* ---------------- 云存档 ---------------- */

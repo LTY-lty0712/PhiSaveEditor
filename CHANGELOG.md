@@ -10,6 +10,14 @@
 - C 版 Key flags 可编辑、窗口缩放重排
 - 定数表在线更新
 
+## [1.6.0] - 2026-12-13
+
+### 新增
+- **撤销 / 重做**：`Ctrl+Z` / `Ctrl+Y`，顶栏也有按钮；最多 40 步。
+  以「用户手势」为单位记录快照，批量操作、CSV 导入、章节快捷操作都能整步撤销
+- 拖动滑块等连续改动按 400ms 合并成一步，不会把撤销栈刷满
+- 输入框内按 `Ctrl+Z` 不劫持，仍交给浏览器做文本撤销
+
 ## [1.5.0] - 2026-12-13
 
 ### 新增
@@ -86,7 +94,8 @@
 - 一致性检查、原始备份、无损往返
 - `docs/format.md` 完整二进制规格
 
-[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/LTY-lty0712/PhiSaveEditor/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.6.0
 [1.5.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.5.0
 [1.4.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.4.0
 [1.3.0]: https://github.com/LTY-lty0712/PhiSaveEditor/releases/tag/v1.3.0
