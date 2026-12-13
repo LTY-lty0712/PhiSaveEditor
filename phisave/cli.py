@@ -8,6 +8,7 @@ import os
 import sys
 
 from . import cloud, meta
+from ._version import __version__ as APP_VERSION
 from .model import DIFFS, SaveFile
 
 
@@ -26,43 +27,55 @@ def _save(save: SaveFile, path: str):
 # 路径读写
 # ---------------------------------------------------------------------------
 
-def _walk(obj, path: str):
-    cur = obj
+def _steps(path: str):
+    """把 ``records[12].levels.IN.score`` / ``money.4`` 拆成 ("key"|"idx", 值)。
+
+    裸数字段（``money.4``）既可能是列表下标，也可能是字典里恰好叫 "4" 的键，
+    具体按所在容器决定，见 ``_step``。
+    """
     for part in path.split("."):
-        if part == "":
+        if not part:
             continue
         if "[" in part:
             name, rest = part.split("[", 1)
-            idx = int(rest.rstrip("]"))
             if name:
-                cur = cur[name]
-            cur = cur[idx]
+                yield ("key", name)
+            for idx in rest.rstrip("]").split("]["):
+                yield ("idx", int(idx))
         else:
-            cur = cur[part]
+            yield ("key", part)
+
+
+def _step(cur, kind: str, val):
+    if kind == "idx":
+        return cur[val]
+    if isinstance(cur, list) and val.lstrip("-").isdigit():
+        return cur[int(val)]
+    return cur[val]
+
+
+def _walk(obj, path: str):
+    cur = obj
+    for kind, val in _steps(path):
+        cur = _step(cur, kind, val)
     return cur
 
 
 def _assign(obj, path: str, value):
-    parts = path.split(".")
+    steps = list(_steps(path))
+    if not steps:
+        raise ValueError("路径为空")
     cur = obj
-    for part in parts[:-1]:
-        if "[" in part:
-            name, rest = part.split("[", 1)
-            idx = int(rest.rstrip("]"))
-            if name:
-                cur = cur[name]
-            cur = cur[idx]
-        else:
-            cur = cur[part]
-    last = parts[-1]
-    if "[" in last:
-        name, rest = last.split("[", 1)
-        idx = int(rest.rstrip("]"))
-        if name:
-            cur = cur[name]
-        cur[idx] = value
+    for kind, val in steps[:-1]:
+        cur = _step(cur, kind, val)
+
+    kind, val = steps[-1]
+    if kind == "idx":
+        cur[val] = value
+    elif isinstance(cur, list) and val.lstrip("-").isdigit():
+        cur[int(val)] = value
     else:
-        cur[last] = value
+        cur[val] = value
 
 
 def _coerce(old, text: str):
@@ -232,7 +245,7 @@ def cmd_gui(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="phisave", description="Phigros 云存档读写工具")
-    parser.add_argument("--version", action="version", version=cloud.APP_VERSION)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {APP_VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("info", help="查看存档概要")

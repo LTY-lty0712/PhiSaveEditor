@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 data/songs.csv 编译成 C 静态数组（psmeta_data.c）。
+"""把 phisave/data/songs.csv 编译成 C 静态数组（psmeta_data.c）。
 
 这样单文件 exe 不需要带外部 CSV。
 用法：python tools/gen_meta.py
@@ -8,7 +8,7 @@ import csv
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "data", "songs.csv")
+SRC = os.path.join(ROOT, "phisave", "data", "songs.csv")
 DST = os.path.join(ROOT, "c", "src", "psmeta_data.c")
 
 

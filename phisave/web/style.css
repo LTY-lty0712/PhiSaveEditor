@@ -324,6 +324,16 @@ td .sid { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, mon
 .mini-input { width: 92px; padding: 4px 8px; font-size: 12.5px; text-align: right; }
 .mini-input.wide { width: 104px; }
 
+/* 成绩表批量选取 */
+.accent { color: var(--accent); }
+.sel-box {
+  width: 15px; height: 15px; margin: 0; vertical-align: middle;
+  accent-color: var(--accent); cursor: pointer;
+}
+th.selcol, td.selcol { width: 38px; padding-left: 12px; padding-right: 0; text-align: center; }
+tbody tr.row-sel { background: rgba(139, 92, 246, .12); }
+tbody tr.row-sel:hover { background: rgba(139, 92, 246, .17); }
+
 .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line); gap: 2px; }
 .seg button {
   appearance: none; border: 0; background: transparent; color: var(--muted);

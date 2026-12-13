@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phisave"
+dynamic = ["version"]
+description = "Phigros 云存档编辑器：读写 game_record.dat 的全部字段"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "LTY-lty0712" }]
+keywords = ["phigros", "save-editor", "game-save", "tapapi", "leancloud"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Games/Entertainment",
+    "Topic :: Utilities",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[project.scripts]
+phisave = "phisave.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/LTY-lty0712/PhiSaveEditor"
+Source = "https://github.com/LTY-lty0712/PhiSaveEditor"
+Issues = "https://github.com/LTY-lty0712/PhiSaveEditor/issues"
+
+[tool.setuptools]
+packages = ["phisave"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "phisave._version.__version__" }
+
+# 界面与曲库是运行时资源，必须随包一起装，否则 wheel 装完找不到 web/ 和 data/
+[tool.setuptools.package-data]
+phisave = ["web/*.html", "web/*.js", "web/*.css", "data/*.csv", "data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"

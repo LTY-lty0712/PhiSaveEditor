@@ -59,7 +59,7 @@
     cloud: null,
     profile: null,
     warnings: [],
-    rec: { q: "", diff: "IN", only: false, sort: "index" },
+    rec: { q: "", diff: "IN", only: false, sort: "index", sel: new Set(), bs: "", ba: "" },
     keys: { q: "", limit: 80 },
     jsonDraft: null,
   };
@@ -243,6 +243,7 @@
     state.dirty = false;
     state.view = "overview";
     state.jsonDraft = null;
+    state.rec.sel.clear();
     render();
   }
 
@@ -422,6 +423,11 @@
     $("#title").textContent = title;
     $("#sub").textContent = state.save ? sub : "读取、编辑并重新打包 Phigros 云存档";
     view.innerHTML = !state.save ? viewEmpty() : VIEWS[state.view]();
+
+    // 半选状态只能用 JS 设置，HTML 的 checked 表达不了
+    for (const box of view.querySelectorAll("[data-indeterminate]")) {
+      box.indeterminate = true;
+    }
 
     if (aid) {
       const el = document.getElementById(aid);
@@ -835,7 +841,7 @@
 
   function viewChapters() {
     if (!chList().length) {
-      return `<div class="card"><div class="sub">章节数据缺失，请确认 data/chapters.json 是否完整。</div></div>`;
+      return `<div class="card"><div class="sub">章节数据缺失，请确认 phisave/data/chapters.json 是否完整。</div></div>`;
     }
     const mainAndSide = chList().filter((c) => c.group !== "ex");
     const countable = mainAndSide.filter((c) => c.code !== "SideStory4");
@@ -974,6 +980,11 @@
     }
 
     const total = recs.filter((r) => r.levels?.[diff]).length;
+    const sel = state.rec.sel;
+    const nSel = sel.size;
+    const visibleSel = rows.filter(({ i }) => sel.has(i)).length;
+    const allSel = rows.length > 0 && visibleSel === rows.length;
+    const someSel = visibleSel > 0 && !allSel;
 
     return `
     <div class="card tight" style="margin-bottom:16px">
@@ -993,18 +1004,30 @@
         <span class="small muted">显示 <b class="mono">${rows.length}</b> · ${diff} 已有成绩 <b class="mono">${total}</b></span>
       </div>
       <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft)">
-        <span class="small muted">批量填充当前筛选结果：</span>
-        <input type="number" id="bs" class="mini-input mono" placeholder="分数" min="0" max="1000000" />
-        <input type="number" id="ba" class="mini-input mono" placeholder="ACC" min="0" max="100" step="0.01" />
+        <span class="small ${nSel ? "" : "muted"}" id="selhint">
+          ${nSel
+            ? `已选 <b class="mono accent">${nSel}</b> 条，批量操作只作用于选中项`
+            : `未选，作用于当前筛选结果 <b class="mono">${rows.length}</b> 条`}
+        </span>
+        <span class="small muted">·</span>
+        <input type="number" id="bs" class="mini-input mono" placeholder="分数" min="0" max="1000000" value="${esc(state.rec.bs)}" />
+        <input type="number" id="ba" class="mini-input mono" placeholder="ACC" min="0" max="100" step="0.01" value="${esc(state.rec.ba)}" />
         <button class="btn sm" data-act="bulk">应用</button>
         <button class="btn sm ghost" data-act="bulk-phi">全部 Φ</button>
-        <button class="btn sm ghost" data-act="bulk-clear">清除该难度成绩</button>
+        <button class="btn sm ghost" data-act="bulk-clear">清除成绩</button>
+        <div style="flex:1"></div>
+        <button class="btn sm ghost" data-act="sel-all">全选筛选结果</button>
+        <button class="btn sm ghost" data-act="sel-none" ${nSel ? "" : "disabled"}>清空选择</button>
       </div>
     </div>
 
     <div class="tbl-wrap">
       <table class="fixed">
         <thead><tr>
+          <th style="width:38px" class="selcol">
+            <input type="checkbox" class="sel-box" data-sel-all ${allSel ? "checked" : ""}
+                   ${someSel ? 'data-indeterminate="1"' : ""} title="全选 / 取消全选当前筛选结果" />
+          </th>
           <th>曲目</th><th style="width:74px">定数</th>
           <th style="width:132px">分数</th><th style="width:126px">ACC</th>
           <th style="width:76px">FC</th><th style="width:96px">单曲 RKS</th><th style="width:76px"></th>
@@ -1014,7 +1037,8 @@
           const lv = r.levels?.[diff];
           const c = songConst(r.name, diff);
           const fcOn = lv ? ((r.fc >> DIFFS.indexOf(diff)) & 1) === 1 : false;
-          return `<tr>
+          return `<tr class="${sel.has(i) ? "row-sel" : ""}">
+            <td class="selcol"><input type="checkbox" class="sel-box" data-sel="${i}" ${sel.has(i) ? "checked" : ""} /></td>
             <td><div class="sname">${esc(songName(r.name))}</div><div class="sid">${esc(r.name)}</div></td>
             <td class="mono muted">${c != null ? c.toFixed(1) : "—"}</td>
             <td>${lv ? `<input class="mini-input mono" type="number" min="0" max="1000000" value="${lv.score}" data-rec="${i}" data-diff="${diff}" data-field="score" data-kind="int" />` : `<span class="muted small">未游玩</span>`}</td>
@@ -1380,8 +1404,8 @@
       touch(); render(false);
     },
     bulk() {
-      const rows = currentFilteredRecords();
-      if (!rows.length) return toast("筛选结果为空");
+      const rows = targetRecords();
+      if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
       const s = $("#bs").value, a = $("#ba").value;
       if (s === "" && a === "") return toast("请先填写分数或 ACC");
       for (const { r } of rows) {
@@ -1390,21 +1414,23 @@
         if (s !== "") r.levels[d].score = clamp(Number(s), 0, 1000000);
         if (a !== "") r.levels[d].acc = clamp(Number(a), 0, 100);
       }
-      touch(); render(false); toast(`已修改 ${rows.length} 条`, "ok");
+      touch(); render(false); toast(`已修改${targetLabel(rows.length)}`, "ok");
     },
     "bulk-phi"() {
-      const rows = currentFilteredRecords();
+      const rows = targetRecords();
+      if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
       for (const { r } of rows) {
         const d = state.rec.diff;
         r.levels[d] = { score: 1000000, acc: 100 };
         r.unlock |= 1 << DIFFS.indexOf(d);
         r.fc |= 1 << DIFFS.indexOf(d);
       }
-      touch(); render(false); toast(`已把 ${rows.length} 条设为 Φ`, "ok");
+      touch(); render(false); toast(`已把${targetLabel(rows.length)}设为 Φ`, "ok");
     },
     "bulk-clear"() {
-      const rows = currentFilteredRecords();
-      if (!confirm(`清除当前筛选结果中 ${rows.length} 条 ${state.rec.diff} 成绩？`)) return;
+      const rows = targetRecords();
+      if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
+      if (!confirm(`清除${targetLabel(rows.length)}的 ${state.rec.diff} 成绩？`)) return;
       for (const { r } of rows) {
         const d = state.rec.diff;
         delete r.levels[d];
@@ -1412,6 +1438,15 @@
         r.fc &= ~(1 << DIFFS.indexOf(d));
       }
       touch(); render(false);
+    },
+    "sel-all"() {
+      for (const { i } of currentFilteredRecords()) state.rec.sel.add(i);
+      syncSelRows();
+      toast(`已勾选 ${state.rec.sel.size} 条`, "ok");
+    },
+    "sel-none"() {
+      state.rec.sel.clear();
+      syncSelRows();
     },
     bit(el, arg) {
       const [path, count, idx] = arg.split(":");
@@ -1571,12 +1606,88 @@
     });
   }
 
+  /** 勾选了的曲目（不受筛选影响，勾了就一定算）。 */
+  function selectedRecords() {
+    const recs = state.save.gameRecord.records;
+    return [...state.rec.sel]
+      .filter((i) => i >= 0 && i < recs.length)
+      .sort((a, b) => a - b)
+      .map((i) => ({ r: recs[i], i }));
+  }
+
+  /** 批量操作的目标：有勾选就只动勾选的，没勾选才退回筛选结果。 */
+  function targetRecords() {
+    return state.rec.sel.size ? selectedRecords() : currentFilteredRecords();
+  }
+
+  function targetLabel(n) {
+    return state.rec.sel.size ? `选中的 ${n} 条` : `筛选结果 ${n} 条`;
+  }
+
+  /** 勾选状态变化后原地刷新表头与行高亮，不整表重绘（否则会丢输入焦点）。 */
+  function syncSelRows() {
+    for (const box of document.querySelectorAll("#view [data-sel]")) {
+      const i = Number(box.dataset.sel);
+      box.checked = state.rec.sel.has(i);
+      const tr = box.closest("tr");
+      if (tr) tr.classList.toggle("row-sel", box.checked);
+    }
+    syncSelHead();
+  }
+
+  function syncSelHead() {
+    const visible = currentFilteredRecords().map(({ i }) => i);
+    const nVis = visible.filter((i) => state.rec.sel.has(i)).length;
+    const n = state.rec.sel.size;
+
+    const head = document.querySelector("#view [data-sel-all]");
+    if (head) {
+      head.checked = visible.length > 0 && nVis === visible.length;
+      head.indeterminate = nVis > 0 && nVis < visible.length;
+    }
+
+    const hint = $("#selhint");
+    if (hint) {
+      hint.className = "small" + (n ? "" : " muted");
+      hint.innerHTML = n
+        ? `已选 <b class="mono accent">${n}</b> 条，批量操作只作用于选中项`
+        : `未选，作用于当前筛选结果 <b class="mono">${visible.length}</b> 条`;
+    }
+
+    const noneBtn = document.querySelector('#view [data-act="sel-none"]');
+    if (noneBtn) noneBtn.disabled = n === 0;
+  }
+
   /* ---------------- 输入绑定 ---------------- */
 
   document.addEventListener("change", (e) => {
     const el = e.target;
     if (!state.save) return;
     if (el.dataset.act === "reconly") { state.rec.only = el.checked; render(false); return; }
+
+    // 成绩表勾选：只改内存集合，原地刷新，不重绘整表
+    if (el.dataset.selAll !== undefined) {
+      const visible = currentFilteredRecords().map(({ i }) => i);
+      const allOn = visible.length > 0 && visible.every((i) => state.rec.sel.has(i));
+      for (const i of visible) {
+        if (allOn) state.rec.sel.delete(i);
+        else state.rec.sel.add(i);
+      }
+      syncSelRows();
+      return;
+    }
+    if (el.dataset.sel !== undefined) {
+      const i = Number(el.dataset.sel);
+      if (el.checked) state.rec.sel.add(i);
+      else state.rec.sel.delete(i);
+      el.closest("tr")?.classList.toggle("row-sel", el.checked);
+      syncSelHead();
+      return;
+    }
+
+    // 批量填充的输入值：存进 state，重绘后不丢
+    if (el.id === "bs") { state.rec.bs = el.value; return; }
+    if (el.id === "ba") { state.rec.ba = el.value; return; }
 
     // 剧情 / 资源 / 设置等普通字段
     if (el.dataset.bind) {

@@ -15,10 +15,11 @@ import urllib.request
 from datetime import datetime, timezone
 
 from . import meta
+from ._version import __version__ as APP_VERSION
 from .codec import Reader, Writer
 from .model import DIFFS, SaveFile
 
-APP_VERSION = "1.0.0"
+# 客户端版本，随 phisave/_version.py 走，别再单独写字面量
 
 BASE = {
     False: "https://rak3ffdi.cloud.tds1.tapapis.cn/1.1/",

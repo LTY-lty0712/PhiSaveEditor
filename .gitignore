@@ -43,3 +43,12 @@ env/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 构建中间产物
+build/
+dist/
+*.whl
+.wheelcheck/
+
+# 本地协作数据（不随仓库分发）
+.workbuddy-ai/

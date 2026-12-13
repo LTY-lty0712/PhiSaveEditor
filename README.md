@@ -114,7 +114,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 | **总览** | RKS、课题分、谱面统计、章节完成度、一致性检查、快捷操作 |
 | **剧情进度** | 第八章 / 第九章表层 / 第九章里层的每个节点、每首曲目解锁位、生命档位、密码、剧情阶段 |
 | **章节解锁** | 全部主线 / 支线章节的开放状态、逐章解锁、一键解锁；精选集折叠展示 |
-| **成绩记录** | 任意曲目任意难度的分数、ACC、FC；批量填充、全部 Φ、清除 |
+| **成绩记录** | 任意曲目任意难度的分数、ACC、FC；勾选批量修改（表头全选 / 半选）、批量填充、全部 Φ、清除 |
 | **货币与解锁** | 5 档 Data 货币、课题分等级、隐藏曲 4 位标记、AT 解锁位、Random 切片、Takumi |
 | **收藏与 Key** | 三百多个 Key 的 5 类解锁位与数量（收藏品碎片、单曲、收藏品、曲绘、头像） |
 | **游戏设置** | 多押辅助、FC/AP 指示、打击音效、低分辨率、设备名、6 个浮点参数 |
@@ -250,10 +250,11 @@ phisave/
 ├── cloud.py      LeanCloud 读写 + summary 重建 + 上传回读校验
 ├── server.py     本地 HTTP 服务（127.0.0.1）
 └── cli.py        命令行
+    web/          界面（原生 JS，无构建步骤），随包分发
+    data/         songs.csv 329 首曲目（名称与定数）+ chapters.json 章节映射
 c/                C 语言重写 + Win32 原生界面（见 c/README.md）
-web/              界面（原生 JS，无构建步骤）
-data/songs.csv    329 首曲目（名称与定数）
 samples/          一份伪造的演示存档，可以直接拖进界面体验
+tests/            pytest 用例（离线运行，不碰真实存档）
 docs/format.md    完整二进制规格
 ```
 
@@ -272,6 +273,15 @@ python -m phisave.selftest
 ```
 
 自检覆盖 v1~v6 的 `gameProgress`、v1~v3 的 `gameKey`、完整 ZIP 往返、字段修改后重解析，以及位打包的对齐边界。
+
+完整测试（需要 pytest，全程离线）：
+
+```bash
+python -m pip install pytest
+python -m pytest
+```
+
+`tests/` 里有 78 条用例，覆盖编解码原语、各版本 schema、无损往返、未知版本兜底、一致性检查、CLI 与本地 HTTP 接口。CI 在 Windows / macOS / Ubuntu 三平台跑，Windows 上还会用 MinGW 编译一遍 C 版。
 
 ---
 

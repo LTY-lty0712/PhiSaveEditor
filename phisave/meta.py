@@ -9,7 +9,8 @@ import os
 DIFFS = ("EZ", "HD", "IN", "AT", "Legacy")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_CSV = os.path.join(os.path.dirname(_HERE), "data", "songs.csv")
+_DATA = os.path.join(_HERE, "data")
+_CSV = os.path.join(_DATA, "songs.csv")
 
 _songs: list[dict] | None = None
 _index: dict[str, dict] | None = None
@@ -117,7 +118,7 @@ def stats(records: list[dict]) -> dict:
     return {"charts": total, "phi": phi, "fc": fc, "ap": ap}
 
 
-_CHAPTERS = os.path.join(os.path.dirname(_HERE), "data", "chapters.json")
+_CHAPTERS = os.path.join(_DATA, "chapters.json")
 _chapters: list[dict] | None = None
 
 

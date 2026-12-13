@@ -15,6 +15,7 @@
 
 #include "pssave.h"
 #include "psmeta.h"
+#include "psversion.h"
 #include "theme.h"
 #include "ui.h"
 
@@ -151,6 +152,13 @@ static void paint_chrome(HDC dc)
 
     th_text(dc, 20, 8, 460, 40, L"PhiSave  存档工坊", th_f_title, C_TEXT,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    /* 版本号：右对齐贴在图标的左边，随 psversion.h 走 */
+    {
+        int vright = w - 16 - TOP_BTN_COUNT * (36 + 6) - 8;
+        th_text(dc, vright - 90, 8, 90, 40, L"v" PS_VERSION_W, th_f_small,
+                RGB(158, 163, 173), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
 
     for (int i = 0; i < TOP_BTN_COUNT; i++) {
         RECT r = top_btn_rect(i);
@@ -799,7 +807,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.lpszClassName = L"PhiStatus";
     RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExW(0, L"PhiSaveMain", L"PhiSave · Phigros 存档工坊",
+    HWND hwnd = CreateWindowExW(0, L"PhiSaveMain",
+        L"PhiSave · Phigros 存档工坊  v" PS_VERSION_W,
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1080, 740,
         NULL, NULL, inst, NULL);
     if (!hwnd) return 1;

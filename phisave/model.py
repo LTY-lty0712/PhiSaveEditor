@@ -395,17 +395,21 @@ class SaveFile:
             return cls.from_bytes(f.read(), path)
 
     def to_bytes(self) -> bytes:
+        # 必须是 stored（method=0），不能用 deflate。
+        # 游戏自己上传的存档是 csize == usize 的 stored 形式；改成 deflate 后
+        # Phigros 的解析器会卡死在同步界面，云存档列表也不显示。
+        # 详见 c/README.md「字节级兼容性」。
         buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
             for name in ENTRY_ORDER:
                 data = self.entries[name]
                 if "_raw" in data:
                     blob = bytes.fromhex(data["_raw"])
                 else:
                     blob = build_entry(name, data)
-                zf.writestr(zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0)), blob, zipfile.ZIP_DEFLATED)
+                zf.writestr(zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0)), blob, zipfile.ZIP_STORED)
             for name, raw in self.extra_files:
-                zf.writestr(zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0)), raw, zipfile.ZIP_DEFLATED)
+                zf.writestr(zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0)), raw, zipfile.ZIP_STORED)
         return buf.getvalue()
 
     def to_file(self, path: str):

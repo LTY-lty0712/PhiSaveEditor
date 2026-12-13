@@ -12,11 +12,11 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import cloud, meta
+from ._version import __version__
 from .model import SaveFile, SaveFormatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-WEB = os.path.join(ROOT, "web")
+WEB = os.path.join(HERE, "web")
 
 TOKEN = secrets.token_urlsafe(18)
 _sessions: dict[str, dict] = {}
@@ -38,7 +38,7 @@ def _get_session(sid: str) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PhiSave/" + "1.1"
+    server_version = "PhiSave/" + __version__
 
     # -- 基础 -------------------------------------------------------------
     def log_message(self, fmt, *args):  # 安静一点
@@ -82,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             if path == "/api/config":
-                return self._json({"token": TOKEN, "version": cloud.APP_VERSION})
+                return self._json({"token": TOKEN, "version": __version__})
             if path == "/api/songs":
                 return self._json({"songs": meta.songs(), "chapters": meta.chapters()})
             if path == "/api/health":
@@ -148,7 +148,10 @@ class Handler(BaseHTTPRequestHandler):
     def _api_build(self):
         data = self._json_body()
         sess = _get_session(data["sid"])
-        save = SaveFile()
+        # 复用会话里的 SaveFile，而不是新建一个：这样 extra_files（游戏以后
+        # 可能新增的 ZIP 条目）和 raw_entries（解析失败的条目）都会被带回去，
+        # 保证「无损往返」在 Web 这条路径上同样成立。
+        save = sess["save"]
         save.entries = data["save"]
         blob = save.to_bytes()
         name = sess.get("name") or "game_record.dat"

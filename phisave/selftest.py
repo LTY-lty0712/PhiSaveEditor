@@ -14,7 +14,7 @@ import random
 from .model import DIFFS, ENTRY_ORDER, SaveFile, build_entry, parse_entry
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CSV_PATH = os.path.join(os.path.dirname(HERE), "data", "songs.csv")
+CSV_PATH = os.path.join(HERE, "data", "songs.csv")
 
 
 def load_songs() -> list[dict]:
