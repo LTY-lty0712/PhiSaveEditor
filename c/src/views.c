@@ -531,6 +531,50 @@ void view_settings_build(ps_app *a)
     }
 
     note(a, "这些是游戏内设置的原值，改动后进游戏会覆盖当前值。", x + 24, ry + 8, 640);
+
+    /* ---- 曲库（定数表）在线更新 ---- */
+    y += 320 + 16;
+    ui_card(x, y, cw, 184);
+    hd(a, "曲库（定数表）", x + 24, y + 18);
+
+    ps_meta_status ms;
+    ps_meta_get_status(&ms);
+    char line[1200];
+    if (ms.from_cache) {
+        if (ms.url[0])
+            snprintf(line, sizeof(line), "当前：已导入 %d 首 · 来源 %s", ms.rows, ms.url);
+        else
+            snprintf(line, sizeof(line), "当前：已导入 %d 首", ms.rows);
+    } else {
+        snprintf(line, sizeof(line), "当前：内置 %d 首", ms.rows);
+    }
+    {
+        wchar_t wl[1200];
+        u8_to_w(line, wl, 1200);
+        ui_add(a->hpage, L"STATIC", wl, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS,
+               x + 24, y + 48, cw - 48, 20, 0, th_f_small);
+    }
+
+    int bw1 = 76, bw2 = 96, gap = 8;
+    int editw = cw - 48 - bw1 - bw2 - gap * 2;
+    if (editw < 160) editw = 160;
+    ui_add(a->hpage, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL,
+           x + 24, y + 78, editw, 28, ID_EDIT_METAURL, th_f_body);
+    ui_button(a->hpage, L"导入", x + 24 + editw + gap, y + 78, bw1, 28,
+              ID_BTN_META_IMPORT, 1);
+    ui_button(a->hpage, L"退回内置", x + 24 + editw + gap + bw1 + gap, y + 78,
+              bw2, 28, ID_BTN_META_RESET, 0);
+
+    note(a, "游戏加了新曲而这里查不到时，填一份新的 songs.csv 地址或本地路径导入；"
+            "导入前整份校验，有一行不对就拒绝。", x + 24, y + 118, cw - 48);
+
+    snprintf(line, sizeof(line), "缓存：%s（与 Python 版共用）", ms.path);
+    {
+        wchar_t wl[1200];
+        u8_to_w(line, wl, 1200);
+        ui_add(a->hpage, L"STATIC", wl, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS,
+               x + 24, y + 144, cw - 48, 20, 0, th_f_small);
+    }
 }
 
 /* ------------------------------------------------------------------ */

@@ -9,6 +9,7 @@
 #include <string.h>
 
 int ps_http_debug = 0;
+int ps_http_timeout_ms = 0;
 
 static wchar_t *to_wide(const char *s)
 {
@@ -102,13 +103,23 @@ int ps_http_do(const char *method, const char *url,
         path_a = "/";
     }
 
+    /* 支持 host:port 形式（本地服务、非标准端口的数据源会用到） */
+    int port_override = 0;
+    char *colon = strrchr(host_a, ':');
+    if (colon && colon[1]) {
+        port_override = atoi(colon + 1);
+        if (port_override > 0 && port_override < 65536) *colon = 0;
+        else port_override = 0;
+    }
+
     wchar_t host[256] = L"";
     wchar_t path[4096] = L"";
     MultiByteToWideChar(CP_UTF8, 0, host_a, -1, host, 256);
     MultiByteToWideChar(CP_UTF8, 0, path_a, -1, path, 4096);
 
     int https = (strncmp(url, "https://", 8) == 0);
-    unsigned short port = (unsigned short)(https ? 443 : 80);
+    unsigned short port = (unsigned short)(port_override > 0 ? port_override
+                                                             : (https ? 443 : 80));
 
     if (ps_http_debug) {
         FILE *lf = fopen("cloud_debug.log", "a");
@@ -126,6 +137,10 @@ int ps_http_do(const char *method, const char *url,
         free(wmethod);
         set_err(err, errlen, "WinHttpOpen 失败（%lu）", GetLastError());
         return -1;
+    }
+    if (ps_http_timeout_ms > 0) {
+        WinHttpSetTimeouts(ses, ps_http_timeout_ms, ps_http_timeout_ms,
+                           ps_http_timeout_ms, ps_http_timeout_ms);
     }
 
     HINTERNET con = WinHttpConnect(ses, host, port, 0);

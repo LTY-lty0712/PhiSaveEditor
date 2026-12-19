@@ -794,6 +794,47 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
         return;
     }
 
+    /* 设置页底部的曲库（定数表）导入 / 退回 */
+    if (id == ID_BTN_META_IMPORT && code == BN_CLICKED) {
+        HWND h = a->hpage ? GetDlgItem(a->hpage, ID_EDIT_METAURL) : NULL;
+        wchar_t wurl[1024] = L"";
+        if (h) GetWindowTextW(h, wurl, 1024);
+        char url[2048];
+        w_to_u8(wurl, url, sizeof(url));
+        if (!url[0]) { ui_status(L"先填曲库地址或本地文件路径", 2); return; }
+
+        ui_commit();
+        ui_status(L"正在导入曲库…", 0);
+        if (a->hstatus) UpdateWindow(a->hstatus);
+        char err[512] = "";
+        int n = ps_meta_install(url, err, sizeof(err));
+        if (n < 0) {
+            wchar_t we[600];
+            u8_to_w(err[0] ? err : "导入失败", we, 600);
+            ui_status(we, 2);
+            return;
+        }
+        wchar_t msg[160];
+        swprintf(msg, 160, L"已导入 %d 首曲目，曲名与 RKS 已按新表重算", n);
+        ui_refresh_keep_scroll();
+        ui_status(msg, 1);
+        return;
+    }
+    if (id == ID_BTN_META_RESET && code == BN_CLICKED) {
+        ui_commit();
+        char err[256] = "";
+        int rc = ps_meta_reset(err, sizeof(err));
+        if (rc < 0) {
+            wchar_t we[300];
+            u8_to_w(err[0] ? err : "退回内置曲库失败", we, 300);
+            ui_status(we, 2);
+            return;
+        }
+        ui_refresh_keep_scroll();
+        ui_status(rc ? L"已退回内置曲库" : L"本来就在用内置曲库", 1);
+        return;
+    }
+
     if (id == ID_BTN_APPLY) {
         if (a->view == PS_VIEW_KEYS) {
             apply_key_edit(a);

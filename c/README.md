@@ -51,8 +51,8 @@ MD5 / SHA1 / HMAC-SHA1 / Base64（`pscrypto.c`），签名算法与官方 SDK �
 | 章节解锁 | 8 个批量操作：全通关、全解锁、Key 置位 / 清零、回退 |
 | 成绩记录 | 785 条谱面表格，可筛选、按任意列排序，选中后改分数 / ACC |
 | 货币与解锁 | 5 种货币、课题分、三个隐藏曲解锁位、单曲解锁位 |
-| 收藏与 Key | 328 个 Key 的五项状态与 flags |
-| 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 |
+| 收藏与 Key | 328 个 Key 的五项状态与 flags，选中一行后可改类型位与 flags |
+| 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 + 曲库（定数表）导入 |
 | 玩家资料 | 显示 ID 开关、签名、头像、背景 |
 | 原始数据 | 每个条目的版本、未知尾部字节数、告警汇总 |
 | 改动预览 | 当前存档与原始文件逐项对比，列出所有待写入的改动 |
@@ -109,7 +109,7 @@ src/
   pszip.c/h       ZIP 读写 + raw DEFLATE 解压 + CRC32
   pscodec.c/h     Reader/Writer：varshort、位打包 bool、字符串
   pssave.c/h      5 个条目的版本化 schema、数据模型、打包
-  psmeta.c/h      曲目查找、RKS、谱面统计
+  psmeta.c/h      曲目查找、RKS、谱面统计、曲库缓存导入/回退
   psmeta_data.c   由 data/songs.csv 生成（tools/gen_meta.py）
   pscrypto.c/h    MD5 / SHA1 / HMAC-SHA1 / Base64
   psjson.c/h      极简 JSON 取值（含原始子对象提取）
@@ -121,20 +121,39 @@ src/
   views.c         基础信息（自绘）/ 剧情 / 货币 / 设置 / 资料
   views2.c        章节快捷操作 / 成绩表 / Key 表 / 原始数据
   main.c          窗口框架、标签栏、滚动、文件操作
-  t_*.c           自检程序（不参与 GUI 编译）
+  t_*.c           自检程序（不参与 GUI 编译；t_meta_csv.c 是曲库更新自检）
 ```
 
-重新生成曲库：
+### 曲库（定数表）在线更新
+
+「游戏设置」页底部有曲库卡片：填一个 `songs.csv` 的 http(s) 地址或本地路径，点「导入」，
+整份校验通过后写到 `%USERPROFILE%\.phisave\songs.csv`（设了 `PHISAVE_HOME` 就用它），
+之后启动优先用缓存那份，曲名与 RKS 跟着新表算；「退回内置」删掉缓存回到编译进去的表。
+
+- 与 Python 版共用同一个缓存文件与 `songs.json`，两边互相能读
+- 校验规则同 `phisave/metaupdate.py`：缺列、定数非数字、id 重复、少于 50 首都整份拒绝
+- 先写 `.tmp` 再原子替换，失败的导入不会动到已有缓存
+- 缓存被改坏或解析不出曲目时自动退回内置表，不会让程序起不来
+- 下载超时 20 秒（`ps_http_timeout_ms`），只影响这一次请求
+
+重新生成编译进程序的内置曲库：
 
 ```bash
 python tools/gen_meta.py
 ```
 
+### 自检
+
+```bash
+# 曲库 CSV 解析 / 导入 / 回退（49 项断言，用临时 PHISAVE_HOME，不碰真实缓存）
+gcc -std=c11 -O2 -o t_meta_csv.exe src/t_meta_csv.c src/psmeta.c src/psmeta_data.c src/pshttp.c -lwinhttp
+t_meta_csv.exe ../phisave/data/songs.csv
+```
+
 ## 已知限制
 
 - 上传只更新已有云端记录，不会新建（首次必须在游戏里同步过一次）。
-- `gameKey` 的 flags 只能查看，批量修改走「章节解锁」页的快捷操作。
-- 窗口缩放时表单页不会重新排版（内容固定宽度），内容超出可滚动。
+- 曲库导入在 UI 线程同步下载，服务器很慢时界面会等到超时（20 秒）。
 
 ## 改动预览
 

@@ -138,10 +138,11 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 
 ### 还有一份原生版：`c/`
 
-`c/` 是同一套存档格式的 C 语言重写，自带 Win32 原生界面，不依赖 Python、不需要运行库，编译出来是单个约 260 KB 的 `PhiSave.exe`，双击即用。
+`c/` 是同一套存档格式的 C 语言重写，自带 Win32 原生界面，不依赖 Python、不需要运行库，编译出来是单个约 180 KB 的 `PhiSave.exe`，双击即用。
 
 - 自实现 AES-256-CBC、ZIP 读写、MD5 / SHA1 / HMAC-SHA1、WinHTTP 客户端与 TapTap 设备码登录；
 - 9 个视图，外加一个「改动预览」页，把当前存档与打开时的原始字节逐项对比；
+- 窗口缩放会按新宽度重排；收藏 Key 的类型位与 flags 可直接改；设置页底部可导入新曲库；
 - 已与 Python 版双向验证：5 个条目逐字节往返一致，RKS 计算结果一致。
 
 构建方式与踩坑记录见 [c/README.md](c/README.md)。
@@ -306,7 +307,7 @@ python -m pip install pytest
 python -m pytest
 ```
 
-`tests/` 里有 78 条用例，覆盖编解码原语、各版本 schema、无损往返、未知版本兜底、一致性检查、CLI 与本地 HTTP 接口。CI 在 Windows / macOS / Ubuntu 三平台跑，Windows 上还会用 MinGW 编译一遍 C 版。
+`tests/` 里有 122 条用例，覆盖编解码原语、各版本 schema、无损往返、未知版本兜底、一致性检查、差异对比、CSV 导入导出、曲库更新、CLI 与本地 HTTP 接口。CI 在 Windows / macOS / Ubuntu 三平台跑，Windows 上还会用 MinGW 编译 C 版并跑一遍曲库自检。
 
 ---
 
@@ -315,7 +316,8 @@ python -m pytest
 - **只对单机进度生效**。Phigros 是单机游戏，成绩存在你自己的云存档里，这个工具只改你自己的账号。
 - **云端接口不是官方公开 API**。LeanCloud 的接口随时可能变；变了就退回「本地文件」模式，功能不受影响。
 - **summary 的 RKS 由本地定数表重算**。定数表来自社区（[phi-plugin](https://github.com/Catrong/phi-plugin) 的 `info.csv`），若游戏刚更新、定数有变，云端列表显示的 RKS 可能与游戏内差一点。
-- **定数表不含未来新增曲目**。新歌的定数缺失时，该曲对 RKS 的贡献按 0 计，不影响存档本身。
+- **定数表不含未来新增曲目**。新歌的定数缺失时，该曲对 RKS 的贡献按 0 计，不影响存档本身；
+  游戏更新后可以用 `phisave meta update --url <地址>` 或在两版界面的「设置」页导入一份新的 `songs.csv`，不必等新版本。
 - **不要拿它去改别人的号**。sessionToken 等于账号凭证，工具不会保存它，也不会发往除 TapTap 官方域名以外的任何地方。
 
 ---

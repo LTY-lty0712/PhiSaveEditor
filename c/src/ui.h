@@ -73,6 +73,7 @@ void ui_init(void);
 void ui_set_save(ps_save *s);
 void ui_switch_view(int view);
 void ui_refresh(void);
+void ui_refresh_keep_scroll(void);
 void ui_status(const wchar_t *text, int kind);
 void ui_mark_dirty(void);
 void ui_commit(void);
@@ -120,6 +121,9 @@ enum {
     ID_CHK_RECONLY = 2102,
     ID_LIST_KEYS = 2103,
     ID_EDIT_KEYFLAGS = 2104,
+    ID_EDIT_METAURL = 2105,
+    ID_BTN_META_IMPORT = 2106,
+    ID_BTN_META_RESET = 2107,
     ID_EDIT_BASE = 3000,
     ID_CHK_BASE = 4000,
     ID_BTN_BASE = 5000

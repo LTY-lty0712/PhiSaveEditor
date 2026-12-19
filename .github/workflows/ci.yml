@@ -87,6 +87,16 @@ jobs:
           cd c
           ls -l PhiSave.exe
 
+      - name: 运行曲库自检 (CSV 解析 / 导入 / 回退)
+        shell: msys2 {0}
+        run: |
+          mkdir -p /c/Temp
+          export TMPDIR=/c/Temp TMP=/c/Temp TEMP=/c/Temp LC_ALL=C LANG=C
+          gcc -std=c11 -O2 -o /c/Temp/t_meta_csv.exe \
+              c/src/t_meta_csv.c c/src/psmeta.c c/src/psmeta_data.c c/src/pshttp.c \
+              -lwinhttp
+          /c/Temp/t_meta_csv.exe phisave/data/songs.csv
+
       - uses: actions/upload-artifact@v4
         with:
           name: PhiSave-exe

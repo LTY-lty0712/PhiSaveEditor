@@ -509,6 +509,15 @@ void ui_refresh(void)
     ui_switch_view(g_app.view);
 }
 
+/* 重建页面但保留滚动位置。设置页底部的「曲库」卡片导入/退回后刷新用它，
+   否则页面会跳回顶部。 */
+void ui_refresh_keep_scroll(void)
+{
+    int keep = g_app.scroll_y;
+    ui_switch_view(g_app.view);
+    set_scroll(keep);
+}
+
 /* ------------------------------------------------------------------ */
 /* 文件 IO                                                            */
 /* ------------------------------------------------------------------ */
@@ -859,6 +868,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     InitCommonControlsEx(&icc);
 
     th_init();
+    ps_meta_reload();      /* 有导入的曲库缓存就优先用它 */
     ps_taptap_set_debug(1);
     s_bg = CreateSolidBrush(C_BG);
 
