@@ -287,26 +287,38 @@ def serve(port: int = 0, open_browser: bool = True, app_window: bool = True):
     print("\n  PhiSave 存档工坊")
     print(f"  → {url}\n")
     print("  按 Ctrl+C 退出\n")
-    wins: set[int] = set()
+    _gui_log(f"serve port={real_port} app_window={app_window} open_browser={open_browser}")
+    wins: dict[str, set[int]] = {"hwnds": set()}
     if open_browser:
         if app_window:
-            wins = _open_app_window(url, real_port) or set()
-        if not wins:
-            threading.Timer(0.6, lambda: _open(url)).start()
-        else:
+            # 开窗口放后台线程：serve_forever 必须马上开始处理请求，否则浏览器
+            # 窗口先弹出来、页面却在等响应（白屏转圈，要等窗口检测那几十秒）。
             threading.Thread(
-                target=_wait_windows_close,
-                args=(wins, httpd),
+                target=_launch_app_window,
+                args=(url, real_port, httpd, wins),
                 daemon=True,
             ).start()
+        else:
+            threading.Timer(0.6, lambda: _open(url)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n  已退出")
     finally:
         httpd.server_close()
-        if wins:
+        if wins["hwnds"]:
             _remove_profile(real_port)
+
+
+def _launch_app_window(url: str, port: int, httpd, holder: dict):
+    """后台线程：开独立窗口；成功就盯着它，失败就退回默认浏览器。"""
+    wins = _open_app_window(url, port)
+    if not wins:
+        _gui_log("app window not available, falling back to default browser")
+        _open(url)
+        return
+    holder["hwnds"] = wins
+    _wait_windows_close(wins, httpd)
 
 
 def _open(url: str):
@@ -322,7 +334,8 @@ def _open(url: str):
 # 窗口句柄检测与注册表查找都是 Windows 专有；非 Windows 直接走默认浏览器
 _IS_WIN = os.name == "nt"
 
-# 常见安装位置；找不到再翻注册表 App Paths。顺序：Edge 优先（Win10/11 自带）。
+# 常见安装位置；找不到再翻注册表 App Paths，最后看默认浏览器是不是 Chromium 系。
+# 顺序：Edge 优先（Win10/11 自带）。
 _BROWSERS = (
     (
         "msedge.exe",
@@ -342,11 +355,67 @@ _BROWSERS = (
     ),
 )
 
+# 能开 --app 独立窗口的浏览器可执行文件名（默认浏览器不是这几个就不算数）
+_CHROMIUM_EXES = ("msedge.exe", "chrome.exe", "chromium.exe", "brave.exe", "vivaldi.exe")
+
+
+def _gui_log(msg: str):
+    """把开窗过程记到 ``~/.phisave/gui.log``，出问题时好排查（保留最近 32 KB）。"""
+    try:
+        os.makedirs(meta.HOME, exist_ok=True)
+        path = os.path.join(meta.HOME, "gui.log")
+        if os.path.isfile(path) and os.path.getsize(path) > 32 * 1024:
+            os.replace(path, path + ".old")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s [%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), __version__, msg))
+    except Exception:
+        pass
+
+
+def _exe_from_command(cmd: str) -> str | None:
+    """从注册表里的启动命令抠出 exe 路径。
+
+    形如 ``"C:////Program Files////Google////Chrome////Application////chrome.exe" --single-argument %1``
+    或 ``C:////x////chrome.exe --flag``。
+    """
+    cmd = (cmd or "").strip()
+    if not cmd:
+        return None
+    if cmd.startswith('"'):
+        end = cmd.find('"', 1)
+        path = cmd[1:end] if end > 0 else cmd.strip('"')
+    else:
+        path = cmd.split(" ", 1)[0]
+    path = os.path.expandvars(path.strip())
+    return path if path and os.path.isfile(path) else None
+
+
+def _default_browser_exe() -> str | None:
+    """默认 http 处理程序对应的 exe（Chrome 装在非标准位置时兜底）。"""
+    if not _IS_WIN:
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice",
+        ) as k:
+            prog = (winreg.QueryValueEx(k, "ProgId")[0] or "").strip()
+        if not prog:
+            return None
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command") as k:
+            cmd = winreg.QueryValue(k, None)
+        return _exe_from_command(cmd)
+    except OSError:
+        return None
+
 
 def _find_app_browser() -> str | None:
     """找一个能开 ``--app`` 独立窗口的 Chromium 浏览器；找不到返回 None。
 
     ``PHISAVE_BROWSER`` 可以指定具体可执行文件（测试 / 用户装了别的 Chromium 时用）。
+    查找顺序：固定安装路径 → 注册表 App Paths → 默认浏览器的 exe。
     """
     forced = (os.environ.get("PHISAVE_BROWSER") or "").strip()
     if forced:
@@ -363,13 +432,19 @@ def _find_app_browser() -> str | None:
             for exe, _cands in _BROWSERS:
                 for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
                     try:
-                        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\\" + exe
+                        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe
                         with winreg.OpenKey(root, key) as k:
                             p = (winreg.QueryValue(k, None) or "").strip().strip('"')
                         if p and os.path.isfile(p):
                             return p
                     except OSError:
                         continue
+        except Exception:
+            pass
+        try:
+            exe = _default_browser_exe()
+            if exe and os.path.basename(exe).lower() in _CHROMIUM_EXES:
+                return exe
         except Exception:
             pass
     return None
@@ -380,6 +455,8 @@ def _app_window_args(exe: str, url: str, profile: str) -> list[str]:
 
     用独立的 ``--user-data-dir``，否则窗口会并进用户正在用的浏览器进程里，
     关窗检测会误判成用户的其他窗口。窗口尺寸按 1280x880 开，够放下整个界面。
+    后面几个开关是关掉后台联网 / 组件更新 / 同步 / 扩展这些新 profile 首次启动
+    会做的事——实测能把窗口出来的时间从 8 秒压到 2~3 秒。
     """
     return [
         exe,
@@ -388,6 +465,12 @@ def _app_window_args(exe: str, url: str, profile: str) -> list[str]:
         "--window-size=1280,880",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-default-apps",
+        "--disable-sync",
+        "--disable-extensions",
+        "--no-service-autorun",
     ]
 
 
@@ -398,42 +481,103 @@ def _app_profile_dir(port: int) -> str:
     return os.path.join(tempfile.gettempdir(), f"phisave-app-{port}")
 
 
-def _chrome_windows() -> set[int]:
-    """当前所有可见的 Chromium 顶层窗口句柄（类名 Chrome_WidgetWin_1）。"""
-    if not _IS_WIN:
-        return set()
+def _window_exe(hwnd: int) -> str:
+    """窗口所属进程的可执行文件路径；拿不到返回空串。"""
     try:
         import ctypes
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
-        out: set[int] = set()
+        kernel32 = ctypes.windll.kernel32
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        # PROCESS_QUERY_LIMITED_INFORMATION：Win7+ 够用，权限要求最低
+        h = kernel32.OpenProcess(0x1000, False, pid.value)
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return ""
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
+def _enum_chromium_windows() -> dict[int, dict]:
+    """当前可见的 Chromium 顶层窗口：``{hwnd: {"title": 标题, "exe": 进程路径}}``。
+
+    注意 Electron 应用（QQ、微信、VS Code、钉钉…）的窗口类名同样是
+    ``Chrome_WidgetWin_*``，所以光看类名不够，还得比对进程 exe 和标题。
+    """
+    if not _IS_WIN:
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        out: dict[int, dict] = {}
         proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
         def cb(hwnd, _lparam):
-            if user32.IsWindowVisible(hwnd):
-                buf = ctypes.create_unicode_buffer(64)
-                if user32.GetClassNameW(hwnd, buf, 64) and buf.value == "Chrome_WidgetWin_1":
-                    out.add(int(hwnd))
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            cls = ctypes.create_unicode_buffer(64)
+            if not user32.GetClassNameW(hwnd, cls, 64):
+                return True
+            if not cls.value.startswith("Chrome_WidgetWin_"):
+                return True
+            title = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, title, 256)
+            out[int(hwnd)] = {"title": title.value, "exe": _window_exe(int(hwnd))}
             return True
 
         user32.EnumWindows(proto(cb), 0)
         return out
     except Exception:
-        return set()
+        return {}
 
 
-def _wait_new_windows(before: set[int], timeout: float = 12.0) -> set[int] | None:
-    """等独立窗口出现：返回新出现的窗口集合；超时返回 None。"""
+def _chrome_windows() -> set[int]:
+    """当前所有可见的 Chromium 顶层窗口句柄。"""
+    return set(_enum_chromium_windows())
+
+
+def _wait_new_windows(
+    before: set[int], exe: str = "", timeout: float = 30.0
+) -> set[int] | None:
+    """等独立窗口出现：返回新出现的窗口集合；超时返回 None。
+
+    认窗口的条件：类名是 Chromium 的、句柄不在 ``before`` 里、进程 exe 就是刚启动
+    的那个浏览器，并且标题已经变成页面标题（含 ``PhiSave``）——只看类名会把 QQ、
+    微信这类 Electron 窗口当成自己的。标题一直没变（比如页面没加载出来）时，
+    超时后只要进程对得上也认。
+
+    超时给 30 秒：Chrome 第一次用新 profile 启动实测要 8 秒左右，机器慢或杀毒
+    软件扫新目录时更久；等太短会误判失败，结果又去开一个默认浏览器的窗口。
+    """
     if not _IS_WIN:
         return None
+    base = os.path.basename(exe).lower() if exe else ""
     deadline = time.monotonic() + timeout
+    candidates: set[int] = set()
     while time.monotonic() < deadline:
-        new = _chrome_windows() - before
-        if new:
-            return new
+        for h, info in _enum_chromium_windows().items():
+            if h in before:
+                continue
+            if base and os.path.basename(info.get("exe") or "").lower() != base:
+                continue
+            if "phisave" in (info.get("title") or "").lower():
+                return {h}
+            candidates.add(h)
         time.sleep(0.25)
-    return None
+    return candidates or None
 
 
 def _open_app_window(url: str, port: int):
@@ -442,19 +586,22 @@ def _open_app_window(url: str, port: int):
     成功返回新窗口的 HWND 集合（后面靠它判断窗口有没有关）；浏览器找不到 /
     窗口没起来返回 None，调用方退回默认浏览器。
 
-    注意不能靠 Popen 的进程等窗口关闭：Edge 的启动器进程把活交给主进程后
+    注意不能靠 Popen 的进程等窗口关闭：Edge / Chrome 的启动器进程把活交给主进程后
     几百毫秒就退了，所以这里改成盯窗口句柄。
     """
     exe = _find_app_browser()
     if not exe:
+        _gui_log("no chromium browser found (Edge / Chrome / default browser)")
         return None
     profile = _app_profile_dir(port)
     try:
         os.makedirs(profile, exist_ok=True)
-    except OSError:
+    except OSError as exc:
+        _gui_log(f"cannot create profile dir {profile}: {exc}")
         return None
     before = _chrome_windows()
     args = _app_window_args(exe, url, profile)
+    started = time.monotonic()
     try:
         kwargs = dict(
             stdin=subprocess.DEVNULL,
@@ -464,9 +611,16 @@ def _open_app_window(url: str, port: int):
         if _IS_WIN:
             kwargs["creationflags"] = 0x00000008  # DETACHED_PROCESS
         subprocess.Popen(args, **kwargs)
-    except OSError:
+    except OSError as exc:
+        _gui_log(f"launch failed: {exe}: {exc}")
         return None
-    return _wait_new_windows(before)
+    _gui_log(f"launched {exe} --app={url} profile={profile}")
+    wins = _wait_new_windows(before, exe)
+    if wins:
+        _gui_log("app window up in %.1fs hwnds=%s" % (time.monotonic() - started, sorted(wins)))
+    else:
+        _gui_log("app window did not appear within %.0fs" % (time.monotonic() - started))
+    return wins
 
 
 def _wait_windows_close(wins: set[int], httpd):
@@ -476,6 +630,7 @@ def _wait_windows_close(wins: set[int], httpd):
             time.sleep(0.5)
             if not (_chrome_windows() & wins):
                 break
+        _gui_log("app window closed, stopping server")
         httpd.shutdown()
     except Exception:
         pass
@@ -484,7 +639,7 @@ def _wait_windows_close(wins: set[int], httpd):
 def _remove_profile(port: int):
     """关窗后清掉这次用的临时浏览器配置目录。
 
-    刚检测到窗口销毁时 Edge 的进程可能还在退出，目录会被占用导致删不干净，
+    刚检测到窗口销毁时浏览器进程可能还在退出，目录会被占用导致删不干净，
     所以隔一会儿重试几次（总共最多 3 秒）。
     """
     import shutil

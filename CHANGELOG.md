@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-20
+
+### 修复
+- **便携版 exe / `phisave gui` 还是打开默认浏览器（Chrome 标签页）而不是独立窗口**，三处原因一起修：
+  - 等窗口的超时从 12 秒放到 30 秒。Chrome / Edge 第一次用新 profile 启动实测要 4~8 秒，
+    机器慢或杀软扫新目录更久，之前一超时就误判失败、转头又去开默认浏览器
+  - 认窗口不再只看类名 `Chrome_WidgetWin_1`：QQ、微信、VS Code、钉钉这些 Electron 应用的
+    窗口类名一样，会被误当成自己的窗口（结果关掉它们服务才退、自己的窗口关了却不退）。
+    现在要「进程 exe 就是刚启动的那个浏览器 + 窗口标题含 `PhiSave`」才算，标题一直没变
+    （页面没加载出来）时超时后仍按 exe 认
+  - 开窗改到后台线程，`serve_forever` 立刻开始处理请求——之前等窗口那几秒里服务还没响应，
+    窗口先弹出来但页面转圈
+  - 浏览器查找加一层兜底：固定路径、注册表 App Paths 都没有时，看系统默认浏览器的 exe
+    是不是 Chromium 系（Chrome / Edge / Chromium / Brave / Vivaldi）也能用
+  - 启动参数加 `--disable-background-networking` 等开关，新 profile 冷启动窗口出来的时间
+    实测从 8 秒降到 3~5 秒
+- 开窗过程写日志 `%USERPROFILE%\.phisave\gui.log`（保留最近 32 KB）：选了哪个浏览器、
+  窗口多久出来、有没有回退默认浏览器，出问题时一看就知道
+- `tests/test_gui_window.py` 14 → 22 项
+
 ## [1.15.0] - 2026-12-19
 
 ### 新增
