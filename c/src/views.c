@@ -555,18 +555,28 @@ void view_settings_build(ps_app *a)
                x + 24, y + 48, cw - 48, 20, 0, th_f_small);
     }
 
-    int bw1 = 76, bw2 = 96, gap = 8;
-    int editw = cw - 48 - bw1 - bw2 - gap * 2;
-    if (editw < 160) editw = 160;
-    ui_add(a->hpage, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL,
-           x + 24, y + 78, editw, 28, ID_EDIT_METAURL, th_f_body);
-    ui_button(a->hpage, L"导入", x + 24 + editw + gap, y + 78, bw1, 28,
-              ID_BTN_META_IMPORT, 1);
-    ui_button(a->hpage, L"退回内置", x + 24 + editw + gap + bw1 + gap, y + 78,
-              bw2, 28, ID_BTN_META_RESET, 0);
+    int bw0 = 104, bw1 = 60, bw2 = 84, gap = 8;
+    int editw = cw - 48 - bw0 - bw1 - bw2 - gap * 3;
+    if (editw < 120) editw = 120;
+    int bx = x + 24;
+    ui_button(a->hpage, L"自动获取最新", bx, y + 78, bw0, 28,
+              ID_BTN_META_LATEST, 1);
+    bx += bw0 + gap;
+    HWND hed = ui_add(a->hpage, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL,
+                      bx, y + 78, editw, 28, ID_EDIT_METAURL, th_f_body);
+#ifndef EM_SETCUEBANNER
+#define EM_SETCUEBANNER 0x1501
+#endif
+    if (hed)
+        SendMessageW(hed, EM_SETCUEBANNER, TRUE,
+                     (LPARAM)L"可选：songs.csv / phi-plugin info.csv 地址或本地路径");
+    bx += editw + gap;
+    ui_button(a->hpage, L"导入", bx, y + 78, bw1, 28, ID_BTN_META_IMPORT, 1);
+    bx += bw1 + gap;
+    ui_button(a->hpage, L"退回内置", bx, y + 78, bw2, 28, ID_BTN_META_RESET, 0);
 
-    note(a, "游戏加了新曲而这里查不到时，填一份新的 songs.csv 地址或本地路径导入；"
-            "导入前整份校验，有一行不对就拒绝。", x + 24, y + 118, cw - 48);
+    note(a, "点「自动获取最新」从社区源拉最新定数表；也可填 songs.csv / info.csv 地址或本地路径手动导入。",
+         x + 24, y + 118, cw - 48);
 
     snprintf(line, sizeof(line), "缓存：%s（与 Python 版共用）", ms.path);
     {

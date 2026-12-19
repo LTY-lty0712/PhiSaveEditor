@@ -136,9 +136,8 @@ class Handler(BaseHTTPRequestHandler):
     def _api_meta_update(self):
         data = self._json_body()
         url = (data.get("url") or "").strip()
-        if not url:
-            return self._error("请填写曲库地址或本地文件路径", 400)
-        info = metaupdate.install(url)
+        # url 为空 = 自动获取最新：从社区源列表里逐个尝试
+        info = metaupdate.install(url or None)
         self._json({**info, "status": metaupdate.status()})
 
     def _api_meta_reset(self):

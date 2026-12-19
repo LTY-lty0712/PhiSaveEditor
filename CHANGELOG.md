@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-19
+
+### 新增
+- **自动获取最新曲库**：不用再自己找 `songs.csv` 地址
+  - Python：`phisave meta update` 不填 `--url` 即自动获取；Web 界面设置页新增「自动获取最新」按钮
+  - C 版：设置页曲库卡片新增「自动获取最新」按钮
+  - 候选来源为社区源 Catrong/phi-plugin 的 `resources/info/info.csv`
+    （jsDelivr → GitHub raw → jsDelivr fastly），逐个尝试、第一个成功的就装上；
+    全失败时报错里列出每个来源的原因
+- 输入格式自动识别：除了 `songs.csv`，也能直接导入 phi-plugin 的 `info.csv`（TSV），
+  自动转成 `songs.csv` 的列（`id,name,composer,illustrator,EZ,HD,IN,AT`）再整份校验
+- 导入结果会报告比之前的曲库多 / 少了几首（`added` / `removed` 字段，CLI 与 Web 都会显示）
+- 环境变量 `PHISAVE_META_SOURCES`（分号分隔）可覆盖自动获取的候选来源（测试 / 自建镜像用）
+- C 版 `t_meta_csv.c` 断言 52 → 72 项（新增 TSV 转换、自动获取成功 / 全失败、不认识的 TSV 拒绝）；
+  Python `tests/test_metaupdate.py` 新增 9 项（TSV 转换、自动获取顺序、全失败、CLI、Web 接口）
+
 ## [1.13.0] - 2026-12-19
 
 ### 新增

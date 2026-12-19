@@ -126,6 +126,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 
 - **本地优先**：解析、编辑、打包全在本机完成，默认不联网。
 - **撤销 / 重做**：`Ctrl+Z` / `Ctrl+Y`，最多 40 步；批量操作、CSV 导入都进撤销栈。在输入框里按 `Ctrl+Z` 仍然是文本撤销。
+- **曲库可在线更新**：一键从社区源获取最新定数表（游戏加了新曲不用等新版本），也可手动导入 `songs.csv` 或 phi-plugin 的 `info.csv`。
 - **可选的云存档读写**：填 sessionToken 就能直接拉取 / 上传，省去手动搬文件。
 - **上传前回读校验**：上传完成后把文件重新下载回来比对 MD5，不一致就中止，不会把云存档指针切到坏档。
 - **一致性检查**：按 C89 控制器同样的规则检查非法组合（八章未通关却有九章进度、生命档位越界、分数超范围……）。
@@ -142,7 +143,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 
 - 自实现 AES-256-CBC、ZIP 读写、MD5 / SHA1 / HMAC-SHA1、WinHTTP 客户端与 TapTap 设备码登录；
 - 9 个视图，外加一个「改动预览」页，把当前存档与打开时的原始字节逐项对比；
-- 窗口缩放会按新宽度重排；收藏 Key 的类型位与 flags 可直接改；设置页底部可导入新曲库；
+- 窗口缩放会按新宽度重排；收藏 Key 的类型位与 flags 可直接改；设置页底部可一键获取最新曲库或手动导入；
 - 账号没有云端存档记录时，登录后点上传会自动新建一条（首次不必先在游戏里同步）；
 - 已与 Python 版双向验证：5 个条目逐字节往返一致，RKS 计算结果一致。
 
@@ -255,6 +256,7 @@ python -m phisave upload game_record.dat --token "r:xxxx"
 
 # 曲库（定数表）
 python -m phisave meta status
+python -m phisave meta update            # 自动从社区源获取最新曲库
 python -m phisave meta update --url https://example.com/songs.csv
 python -m phisave meta update --url ./本地曲库.csv
 python -m phisave meta reset
@@ -272,7 +274,7 @@ phisave/
 ├── codec.py      位打包布尔、varshort、string 等原语
 ├── model.py      5 个条目的结构定义 + ZIP 封装 + 一致性检查
 ├── meta.py       曲目定数表与 RKS 计算（优先用导入的缓存，其次内置表）
-├── metaupdate.py 曲库在线更新：下载 / 校验 / 缓存 / 回退
+├── metaupdate.py 曲库在线更新：自动获取最新 / 下载 / 校验 / 缓存 / 回退
 ├── cloud.py      LeanCloud 读写 + summary 重建 + 上传回读校验
 ├── server.py     本地 HTTP 服务（127.0.0.1）
 └── cli.py        命令行

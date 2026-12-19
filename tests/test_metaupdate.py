@@ -147,3 +147,123 @@ def test_cache_prefers_over_builtin(home):
     assert len(meta.songs()) == 80
     assert meta.lookup("song0.0") is not None
     assert meta.constant("song0", "IN") == 12.0   # constant() 收的是已 normalize 的 id
+
+
+# --------------------------------------------------------------------------
+# phi-plugin info.csv 转换 / 自动获取最新
+# --------------------------------------------------------------------------
+
+def make_phi_tsv(rows=60):
+    """造一份 phi-plugin 的 info.csv（TSV）：列比 songs.csv 多，名字带尾随空格。"""
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter="\t", lineterminator="\n")
+    w.writerow(["id", "song", "composer", "illustrator",
+                "EZC", "HDC", "INC", "ATC", "EZ", "HD", "IN", "AT"])
+    w.writerow(["PhiSong.Composer", 'Phi, "Song" ', "Comp", "Illu",
+                "E1", "H1", "I1", "A1", "4.5", "9.5", "14.7", ""])
+    for i in range(1, rows):
+        w.writerow([f"Phi{i:03d}", f"Phi {i} ", f"C{i}", f"I{i}", "E", "H", "I", "A",
+                    f"{1 + i % 7}.0", f"{6 + i % 7}.5", f"{10 + i % 7}.0",
+                    "17.4" if i % 5 == 0 else ""])
+    return buf.getvalue()
+
+
+def test_is_phi_table():
+    assert metaupdate.is_phi_table(make_phi_tsv()) is True
+    assert metaupdate.is_phi_table(make_csv()) is False
+
+
+def test_convert_phi():
+    rows = list(csv.DictReader(io.StringIO(metaupdate.convert_phi(make_phi_tsv(3)))))
+    assert list(rows[0].keys()) == list(metaupdate.SONGS_COLUMNS)
+    assert rows[0]["id"] == "PhiSong.Composer"
+    assert rows[0]["name"] == 'Phi, "Song"'
+    assert rows[0]["composer"] == "Comp"
+    assert rows[0]["illustrator"] == "Illu"
+    assert rows[0]["EZ"] == "4.5" and rows[0]["IN"] == "14.7" and rows[0]["AT"] == ""
+    assert rows[1]["name"] == "Phi 1"   # 尾随空格去掉
+
+
+def test_install_phi_tsv_file(home):
+    src = write(home / "phi.tsv", make_phi_tsv(60))
+    info = metaupdate.install(src)
+    assert info["rows"] == 60
+    assert meta.source() == "cache"
+    song = meta.lookup("PhiSong.Composer.0")
+    assert song is not None
+    assert song["name"] == 'Phi, "Song"'
+    assert song["IN"] == 14.7
+    with open(meta.CACHE_CSV, encoding="utf-8") as f:
+        assert f.readline().strip() == "id,name,composer,illustrator,EZ,HD,IN,AT"
+
+
+def test_install_reports_added_and_removed(home):
+    old = len(meta.songs())
+    info = metaupdate.install(write(home / "in.csv", make_csv(60)))
+    assert info["added"] == 60
+    assert info["removed"] == old
+    again = metaupdate.install(write(home / "in.csv", make_csv(60)))
+    assert again["added"] == 0 and again["removed"] == 0
+
+
+def test_latest_sources_default(monkeypatch):
+    monkeypatch.delenv("PHISAVE_META_SOURCES", raising=False)
+    srcs = metaupdate.latest_sources()
+    assert len(srcs) >= 2
+    assert all(u.startswith("https://") for u in srcs)
+    assert any("phi-plugin" in u for u in srcs)
+
+
+def test_install_auto_uses_sources_in_order(home, monkeypatch):
+    bad = write(home / "bad.csv", "id,name\n1,2\n")
+    good = write(home / "phi.tsv", make_phi_tsv(60))
+    monkeypatch.setenv("PHISAVE_META_SOURCES", f"{bad};{good}")
+    info = metaupdate.install()          # 不传 url = 自动获取最新
+    assert info["rows"] == 60
+    assert info.get("auto") is True
+    assert info["source"] == good
+    assert meta.source() == "cache"
+
+
+def test_install_auto_all_sources_fail(home, monkeypatch):
+    bad = write(home / "bad.csv", "id,name\n1,2\n")
+    missing = str(home / "nope.csv")
+    monkeypatch.setenv("PHISAVE_META_SOURCES", f"{bad};{missing}")
+    with pytest.raises(metaupdate.MetaError) as ei:
+        metaupdate.install(None)
+    msg = str(ei.value)
+    assert "自动获取失败" in msg
+    assert bad in msg and missing in msg
+    assert metaupdate.status()["source"] == "builtin"
+
+
+def test_cli_meta_update_auto(home, monkeypatch, capsys):
+    from phisave import cli
+
+    good = write(home / "phi.tsv", make_phi_tsv(60))
+    monkeypatch.setenv("PHISAVE_META_SOURCES", good)
+    cli.main(["meta", "update"])
+    out = capsys.readouterr().out
+    assert "自动获取" in out
+    assert "60" in out
+    assert meta.source() == "cache"
+
+
+def test_api_meta_update_auto(home, monkeypatch, http_server):
+    import json
+    import urllib.request
+
+    good = write(home / "phi.tsv", make_phi_tsv(60))
+    monkeypatch.setenv("PHISAVE_META_SOURCES", good)
+    base, token = http_server
+    req = urllib.request.Request(
+        base + "/api/meta/update",
+        data=b"{}",
+        headers={"Content-Type": "application/json", "X-PhiSave-Token": token},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read())
+    assert data["rows"] == 60
+    assert data["status"]["source"] == "cache"
+    assert data["status"]["rows"] == 60

@@ -64,9 +64,15 @@ int ps_meta_from_cache(void);
 void ps_meta_get_status(ps_meta_status *st);
 
 /* 导入一份新的 songs.csv。url 可以是 http(s)://、file:// 或本地路径。
+   输入可以是 songs.csv，也可以是 phi-plugin 的 info.csv（TSV，自动转列）。
    整份校验通过才写缓存（缺列 / 定数非数字 / id 重复 / 条数过少都拒绝）。
    成功返回导入的曲目数，失败返回 -1 并把原因写进 err。 */
 int ps_meta_install(const char *url, char *err, int errlen);
+
+/* 自动获取最新曲库：按内置候选来源（jsDelivr / GitHub raw / fastly）依次尝试，
+   第一个成功的装上并返回曲目数；全部失败返回 -1，err 里带每个来源的失败原因。
+   环境变量 PHISAVE_META_SOURCES（分号分隔）可覆盖候选列表（测试 / 镜像用）。 */
+int ps_meta_install_latest(char *err, int errlen);
 
 /* 删除缓存退回内置表。1 = 删掉了东西，0 = 本来就没有，-1 = 失败 */
 int ps_meta_reset(char *err, int errlen);

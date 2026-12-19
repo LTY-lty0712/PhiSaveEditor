@@ -258,17 +258,26 @@ def cmd_meta_status(args):
             import time as _t
 
             print("导入时间：" + _t.strftime("%Y-%m-%d %H:%M:%S", _t.localtime(st["installed_at"])))
+        print("自动获取最新：phisave meta update（不填 --url）")
         print("回退到内置表：phisave meta reset")
 
 
 def cmd_meta_update(args):
     from . import metaupdate
 
+    url = (getattr(args, "url", None) or "").strip()
+    auto = not url
+    if auto:
+        print("正在从社区源获取最新曲库…")
     try:
-        info = metaupdate.install(args.url)
+        info = metaupdate.install(url or None)
     except metaupdate.MetaError as exc:
         raise SystemExit(f"曲库更新失败：{exc}")
-    print(f"已导入 {info['rows']} 首曲目")
+    print(f"已导入 {info['rows']} 首曲目" + ("（自动获取）" if auto else ""))
+    if info.get("added"):
+        print(f"比之前的曲库多 {info['added']} 首新曲目")
+    if info.get("removed"):
+        print(f"比之前的曲库少 {info['removed']} 首（来源里已没有）")
     print(f"来源：{info['source']}")
     print(f"缓存：{meta.CACHE_CSV}")
     print("下次启动（或刷新界面）就生效。")
@@ -344,8 +353,8 @@ def main(argv=None):
     m = msub.add_parser("status", help="看当前用的是内置表还是导入的表")
     m.set_defaults(func=cmd_meta_status)
 
-    m = msub.add_parser("update", help="从 URL 或本地文件导入一份 songs.csv")
-    m.add_argument("--url", required=True, help="http(s):// 地址，或本地 csv 路径")
+    m = msub.add_parser("update", help="导入一份 songs.csv；不填 --url 则自动获取最新")
+    m.add_argument("--url", help="http(s):// 地址或本地 csv / phi-plugin info.csv 路径；不填则自动从社区源获取最新")
     m.set_defaults(func=cmd_meta_update)
 
     m = msub.add_parser("reset", help="删掉导入的表，退回内置曲库")

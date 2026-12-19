@@ -66,6 +66,27 @@ static char *make_csv(int n, int with_bad)
     return buf;
 }
 
+/* 造一份 n 首的 phi-plugin info.csv（TSV）：列比 songs.csv 多，名字带尾随空格，
+   第一首名字里带逗号和引号，第 0/5/10... 首有 AT */
+static char *make_phi_tsv(int n)
+{
+    size_t cap = (size_t)n * 160 + 512;
+    char *buf = (char *)malloc(cap);
+    size_t len = 0;
+    len += (size_t)snprintf(buf + len, cap - len,
+                            "id\tsong\tcomposer\tillustrator\tEZC\tHDC\tINC\tATC\tEZ\tHD\tIN\tAT\n");
+    len += (size_t)snprintf(buf + len, cap - len,
+                            "PhiSong.Composer\tPhi, \"Song\" \tComp\tIllu\tE1\tH1\tI1\tA1\t4.5\t9.5\t14.7\t\n");
+    for (int i = 1; i < n; i++) {
+        len += (size_t)snprintf(buf + len, cap - len,
+                                "Phi%03d\tPhi %d \tC%d\tI%d\tE%d\tH%d\tI%d\tA%d\t%d.0\t%d.5\t%d.0\t%s\n",
+                                i, i, i, i, i, i, i, i,
+                                1 + i % 7, 6 + i % 7, 10 + i % 7,
+                                (i % 5 == 0) ? "17.4" : "");
+    }
+    return buf;
+}
+
 int main(int argc, char **argv)
 {
     const char *csv = argc > 1 ? argv[1] : "phisave/data/songs.csv";
@@ -232,8 +253,67 @@ int main(int argc, char **argv)
     free(rec.records);
     ps_meta_reset(err, sizeof(err));
 
+    /* 11) phi-plugin 的 info.csv（TSV）也能导入：自动转成 songs.csv 列格式 */
+    char *tsv = make_phi_tsv(60);
+    const char *tsv_path = "C:\\Temp\\phisave_meta_test_phi.tsv";
+    CHECK(write_file(tsv_path, tsv) == 0, "写测试 TSV 失败");
+    free(tsv);
+    err[0] = 0;
+    CHECK(ps_meta_install(tsv_path, err, sizeof(err)) == 60, err);
+    CHECK(ps_meta_from_cache() == 1 && ps_meta_count() == 60, "TSV 导入后应来自缓存");
+    const ps_song *ps = ps_meta_find("PhiSong.Composer.0");
+    CHECK(ps != NULL, "应能查到 TSV 导入的曲目");
+    if (ps) {
+        CHECK(!strcmp(ps->name, "Phi, \"Song\""), "TSV 曲名里的逗号和引号应保留");
+        CHECK(!strcmp(ps->composer, "Comp"), "composer 列应映射");
+        CHECK(ps->diff[0] > 4.49f && ps->diff[0] < 4.51f, "TSV EZ 4.5");
+        CHECK(ps->diff[2] > 14.69f && ps->diff[2] < 14.71f, "TSV IN 14.7");
+        CHECK(ps->diff[3] < 0, "TSV 空 AT 应为 -1");
+    }
+    const ps_song *ps5 = ps_meta_find("Phi005.0");
+    CHECK(ps5 && ps5->diff[3] > 17.39f && ps5->diff[3] < 17.41f, "TSV AT 17.4 应保留");
+    {
+        size_t clen = 0;
+        char *ctext = slurp("C:\\Temp\\phisave_meta_test\\songs.csv", &clen);
+        CHECK(ctext && strncmp(ctext, "id,name,composer,illustrator,EZ,HD,IN,AT\n", 41) == 0,
+              "缓存应存成 songs.csv 列格式");
+        free(ctext);
+    }
+    ps_meta_reset(err, sizeof(err));
+
+    /* 12) 自动获取最新：按 PHISAVE_META_SOURCES 顺序尝试，第一个成功就用 */
+    SetEnvironmentVariableW(L"PHISAVE_META_SOURCES",
+        L"C:\\Temp\\phisave_meta_test_bad.csv;C:\\Temp\\phisave_meta_test_phi.tsv");
+    err[0] = 0;
+    CHECK(ps_meta_install_latest(err, sizeof(err)) == 60, err);
+    CHECK(ps_meta_from_cache() == 1 && ps_meta_count() == 60, "自动获取后应来自缓存");
+    ps_meta_status st2;
+    ps_meta_get_status(&st2);
+    CHECK(strstr(st2.url, "phisave_meta_test_phi.tsv") != NULL, "应记录实际成功的来源");
+    ps_meta_reset(err, sizeof(err));
+
+    /* 全部来源都失败：报错里要能看到每个来源的原因，且不留下缓存 */
+    SetEnvironmentVariableW(L"PHISAVE_META_SOURCES",
+        L"C:\\Temp\\no_such_dir_xyz\\a.csv;C:\\Temp\\phisave_meta_test_bad.csv");
+    err[0] = 0;
+    CHECK(ps_meta_install_latest(err, sizeof(err)) < 0, "全部失败应报错");
+    CHECK(strstr(err, "自动获取失败") != NULL, "错误信息应说明自动获取失败");
+    CHECK(strstr(err, "a.csv") != NULL && strstr(err, "phisave_meta_test_bad.csv") != NULL,
+          "错误信息应列出每个来源");
+    CHECK(ps_meta_from_cache() == 0, "自动获取失败不应留下缓存");
+    SetEnvironmentVariableW(L"PHISAVE_META_SOURCES", NULL);
+
+    /* 不认识的 TSV 应拒绝 */
+    write_file("C:\\Temp\\phisave_meta_test_notlib.tsv", "foo\tbar\tbaz\n1\t2\t3\n");
+    err[0] = 0;
+    CHECK(ps_meta_install("C:\\Temp\\phisave_meta_test_notlib.tsv", err, sizeof(err)) < 0,
+          "无法识别的 TSV 应拒绝");
+    CHECK(err[0] != 0, "应给出失败原因");
+
     DeleteFileW(L"C:\\Temp\\phisave_meta_test_custom.csv");
     DeleteFileW(L"C:\\Temp\\phisave_meta_test_bad.csv");
+    DeleteFileW(L"C:\\Temp\\phisave_meta_test_phi.tsv");
+    DeleteFileW(L"C:\\Temp\\phisave_meta_test_notlib.tsv");
     DeleteFileW(L"C:\\Temp\\phisave_meta_test\\songs.csv");
     DeleteFileW(L"C:\\Temp\\phisave_meta_test\\songs.json");
     SetEnvironmentVariableW(L"PHISAVE_HOME", NULL);

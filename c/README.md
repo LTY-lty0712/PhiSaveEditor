@@ -57,7 +57,7 @@ MD5 / SHA1 / HMAC-SHA1 / Base64（`pscrypto.c`），签名算法与官方 SDK �
 | 成绩记录 | 785 条谱面表格，可筛选、按任意列排序；行首复选框 + 「全选 / 清空勾选」批量改分数 / ACC |
 | 货币与解锁 | 5 种货币、课题分、三个隐藏曲解锁位、单曲解锁位 |
 | 收藏与 Key | 328 个 Key 的五项状态与 flags，选中一行后可改类型位与 flags |
-| 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 + 曲库（定数表）导入 |
+| 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 + 曲库（定数表）自动获取 / 导入 |
 | 玩家资料 | 显示 ID 开关、签名、头像、背景 |
 | 原始数据 | 每个条目的版本、未知尾部字节数、告警汇总 |
 | 改动预览 | 当前存档与原始文件逐项对比，列出所有待写入的改动 |
@@ -133,7 +133,13 @@ tools/
 
 ### 曲库（定数表）在线更新
 
-「游戏设置」页底部有曲库卡片：填一个 `songs.csv` 的 http(s) 地址或本地路径，点「导入」，
+「游戏设置」页底部有曲库卡片：
+
+- **自动获取最新**：点按钮即可，不用填地址。按顺序尝试社区源（Catrong/phi-plugin 的
+  `resources/info/info.csv`，TSV 格式，自动转成 `songs.csv` 列）：
+  jsDelivr → GitHub raw → jsDelivr fastly。第一个成功的就装上；全失败时状态栏会列出每个来源的原因。
+- **手动导入**：在输入框填 `songs.csv` 或 phi-plugin `info.csv` 的 http(s) 地址或本地路径，点「导入」。
+
 整份校验通过后写到 `%USERPROFILE%\.phisave\songs.csv`（设了 `PHISAVE_HOME` 就用它），
 之后启动优先用缓存那份，曲名与 RKS 跟着新表算；「退回内置」删掉缓存回到编译进去的表。
 
@@ -142,6 +148,7 @@ tools/
 - 先写 `.tmp` 再原子替换，失败的导入不会动到已有缓存
 - 缓存被改坏或解析不出曲目时自动退回内置表，不会让程序起不来
 - 下载超时 20 秒（`ps_http_timeout_ms`），只影响这一次请求
+- 环境变量 `PHISAVE_META_SOURCES`（分号分隔）可覆盖自动获取的候选来源（测试 / 自建镜像用）
 
 重新生成编译进程序的内置曲库：
 
@@ -152,7 +159,7 @@ python tools/gen_meta.py
 ### 自检
 
 ```bash
-# 曲库 CSV 解析 / 导入 / 回退（52 项断言，用临时 PHISAVE_HOME，不碰真实缓存）
+# 曲库 CSV 解析 / 导入 / 回退 / TSV 转换 / 自动获取（72 项断言，用临时 PHISAVE_HOME，不碰真实缓存）
 gcc -std=c11 -O2 -o t_meta_csv.exe src/t_meta_csv.c src/psmeta.c src/psmeta_data.c src/pshttp.c -lwinhttp
 t_meta_csv.exe ../phisave/data/songs.csv
 ```
@@ -172,7 +179,7 @@ python tools/mock_cloud.py t_cloud_create.exe
 
 ## 已知限制
 
-- 曲库导入在 UI 线程同步下载，服务器很慢时界面会等到超时（20 秒）。
+- 曲库自动获取 / 导入在 UI 线程同步下载：单个来源超时 20 秒，三个来源都不可达时界面最多等 60 秒。
 - 云端新建 `_GameSave` 的流程只对本地 mock 服务验证过（见下），没有用真实账号实跑；
   首次使用建议先确认账号有备份。
 

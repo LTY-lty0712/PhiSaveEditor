@@ -308,6 +308,41 @@ static void trim_inplace(char *s)
     while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;
 }
 
+/* 自动获取最新曲库的候选来源：Catrong/phi-plugin 的 info.csv（TSV，导入时自动转列）。
+   与 phisave/metaupdate.py 的 LATEST_SOURCES 保持一致。
+   环境变量 PHISAVE_META_SOURCES（分号分隔）可覆盖（测试 / 镜像用）。 */
+static const char *const PS_META_SOURCES[] = {
+    "https://cdn.jsdelivr.net/gh/Catrong/phi-plugin@main/resources/info/info.csv",
+    "https://raw.githubusercontent.com/Catrong/phi-plugin/main/resources/info/info.csv",
+    "https://fastly.jsdelivr.net/gh/Catrong/phi-plugin@main/resources/info/info.csv",
+};
+
+static int latest_sources(const char **out, int max)
+{
+    if (!out || max <= 0) return 0;
+    wchar_t wenv[4096];
+    DWORD n = GetEnvironmentVariableW(L"PHISAVE_META_SOURCES", wenv, 4096);
+    if (n > 0 && n < 4096) {
+        static char buf[4096];
+        wide_to_utf8(wenv, buf, (int)sizeof(buf));
+        int cnt = 0;
+        char *p = buf;
+        while (*p && cnt < max) {
+            char *semi = strchr(p, ';');
+            if (semi) *semi = 0;
+            trim_inplace(p);
+            if (*p) out[cnt++] = p;
+            if (!semi) break;
+            p = semi + 1;
+        }
+        if (cnt > 0) return cnt;
+    }
+    int cnt = 0;
+    int total = (int)(sizeof(PS_META_SOURCES) / sizeof(PS_META_SOURCES[0]));
+    for (int i = 0; i < total && cnt < max; i++) out[cnt++] = PS_META_SOURCES[i];
+    return cnt;
+}
+
 /* 读一行 CSV（支持引号字段、"" 转义、字段内逗号与换行）。
    1 = 读到一行，0 = EOF，-1 = 字段太多或字段超长。 */
 static int csv_row(ps_csv *c, char fields[][PS_META_FIELD_MAX], int maxf, int *nf)
@@ -367,6 +402,196 @@ static int parse_num(const char *s, float *out)
     if (*end) return 0;
     *out = (float)v;
     return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* phi-plugin info.csv（TSV）→ songs.csv 列格式                        */
+/* ------------------------------------------------------------------ */
+
+/* 表头是否 phi-plugin 的 info.csv：TSV，列里有 id / song / EZ / HD / IN */
+static int is_phi_tsv(const char *text, size_t len)
+{
+    size_t i = 0;
+    if (len >= 3 && (unsigned char)text[0] == 0xEF &&
+        (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) i = 3;
+    if (i >= len) return 0;
+    const char *line = text + i;
+    size_t ll = 0;
+    while (i + ll < len && line[ll] != '\n' && line[ll] != '\r') ll++;
+    if (ll == 0) return 0;
+
+    int has_tab = 0, has_id = 0, has_song = 0, has_ez = 0, has_hd = 0, has_in = 0;
+    size_t p = 0;
+    for (;;) {
+        size_t q = p;
+        while (q < ll && line[q] != '\t') q++;
+        if (q < ll) has_tab = 1;
+        size_t a = p, b = q;
+        while (a < b && (line[a] == ' ' || line[a] == '\t')) a++;
+        while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t')) b--;
+        size_t fl = b - a;
+        if (fl == 2 && !memcmp(line + a, "id", 2)) has_id = 1;
+        else if (fl == 4 && !memcmp(line + a, "song", 4)) has_song = 1;
+        else if (fl == 2 && !memcmp(line + a, "EZ", 2)) has_ez = 1;
+        else if (fl == 2 && !memcmp(line + a, "HD", 2)) has_hd = 1;
+        else if (fl == 2 && !memcmp(line + a, "IN", 2)) has_in = 1;
+        if (q >= ll) break;
+        p = q + 1;
+    }
+    return has_tab && has_id && has_song && has_ez && has_hd && has_in;
+}
+
+typedef struct {
+    char *buf;
+    size_t len, cap;
+    int oom;
+} sbuf;
+
+static void sb_reserve(sbuf *b, size_t extra)
+{
+    if (b->oom) return;
+    if (b->len + extra + 1 <= b->cap) return;
+    size_t nc = b->cap ? b->cap : 1024;
+    while (nc < b->len + extra + 1) nc *= 2;
+    char *nb = (char *)realloc(b->buf, nc);
+    if (!nb) { b->oom = 1; return; }
+    b->buf = nb;
+    b->cap = nc;
+}
+
+static void sb_put(sbuf *b, const char *s, size_t n)
+{
+    sb_reserve(b, n);
+    if (b->oom) return;
+    memcpy(b->buf + b->len, s, n);
+    b->len += n;
+}
+
+static void sb_puts(sbuf *b, const char *s)
+{
+    sb_put(b, s, strlen(s));
+}
+
+/* 按 CSV 规则写一个字段：含逗号 / 引号 / 换行就加引号并把 " 写成 "" */
+static void sb_csv_field(sbuf *b, const char *s)
+{
+    int need = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r') { need = 1; break; }
+    }
+    if (!need) { sb_put(b, s, strlen(s)); return; }
+    sb_put(b, "\"", 1);
+    for (const char *p = s; *p; p++) {
+        if (*p == '"') sb_put(b, "\"\"", 2);
+        else sb_put(b, p, 1);
+    }
+    sb_put(b, "\"", 1);
+}
+
+/* 把 phi-plugin 的 info.csv（TSV）转成 songs.csv 的列格式。
+   只保留 id / name(song) / composer / illustrator / EZ / HD / IN / AT，空 id 行丢掉。
+   成功返回 0，*out 为 malloc 的 CSV 文本（调用方 free）。 */
+static int phi_tsv_to_csv(const char *text, size_t len, char **out, size_t *outlen,
+                          char *err, int errlen)
+{
+    if (out) *out = NULL;
+    if (outlen) *outlen = 0;
+    if (len >= 3 && (unsigned char)text[0] == 0xEF &&
+        (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) {
+        text += 3;
+        len -= 3;
+    }
+
+    char fields[PS_META_MAX_FIELDS][PS_META_FIELD_MAX];
+    int c_id = -1, c_name = -1, c_comp = -1, c_ill = -1;
+    int c_ez = -1, c_hd = -1, c_in = -1, c_at = -1;
+
+    sbuf b;
+    memset(&b, 0, sizeof(b));
+    sb_puts(&b, "id,name,composer,illustrator,EZ,HD,IN,AT\n");
+
+    size_t pos = 0;
+    int header_done = 0, rows = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && text[end] != '\n') end++;
+        size_t rlen = end - pos;
+        if (rlen > 0 && text[pos + rlen - 1] == '\r') rlen--;
+        const char *line = text + pos;
+        pos = (end < len) ? end + 1 : len;
+
+        int fi = 0;
+        size_t p = 0;
+        for (;;) {
+            size_t q = p;
+            while (q < rlen && line[q] != '\t') q++;
+            if (fi < PS_META_MAX_FIELDS) {
+                size_t n = q - p;
+                if (n >= PS_META_FIELD_MAX) n = PS_META_FIELD_MAX - 1;
+                memcpy(fields[fi], line + p, n);
+                fields[fi][n] = 0;
+                trim_inplace(fields[fi]);
+            }
+            fi++;
+            if (q >= rlen) break;
+            p = q + 1;
+        }
+        int nf = fi < PS_META_MAX_FIELDS ? fi : PS_META_MAX_FIELDS;
+
+        if (!header_done) {
+            header_done = 1;
+            for (int i = 0; i < nf; i++) {
+                if (!strcmp(fields[i], "id")) c_id = i;
+                else if (!strcmp(fields[i], "song")) c_name = i;
+                else if (!strcmp(fields[i], "composer")) c_comp = i;
+                else if (!strcmp(fields[i], "illustrator")) c_ill = i;
+                else if (!strcmp(fields[i], "EZ")) c_ez = i;
+                else if (!strcmp(fields[i], "HD")) c_hd = i;
+                else if (!strcmp(fields[i], "IN")) c_in = i;
+                else if (!strcmp(fields[i], "AT")) c_at = i;
+            }
+            if (c_id < 0 || c_name < 0 || c_ez < 0 || c_hd < 0 || c_in < 0) {
+                free(b.buf);
+                set_err(err, errlen,
+                        "无法识别的曲库格式：既不是 songs.csv，也不是 phi-plugin 的 info.csv");
+                return -1;
+            }
+            continue;
+        }
+
+        const char *sid = (c_id < nf) ? fields[c_id] : "";
+        if (!sid[0]) continue;
+        const char *nm = (c_name < nf && fields[c_name][0]) ? fields[c_name] : sid;
+        const char *comp = (c_comp >= 0 && c_comp < nf) ? fields[c_comp] : "";
+        const char *ill = (c_ill >= 0 && c_ill < nf) ? fields[c_ill] : "";
+        const char *ez = (c_ez < nf) ? fields[c_ez] : "";
+        const char *hd = (c_hd < nf) ? fields[c_hd] : "";
+        const char *in = (c_in < nf) ? fields[c_in] : "";
+        const char *at = (c_at >= 0 && c_at < nf) ? fields[c_at] : "";
+        sb_csv_field(&b, sid);  sb_put(&b, ",", 1);
+        sb_csv_field(&b, nm);   sb_put(&b, ",", 1);
+        sb_csv_field(&b, comp); sb_put(&b, ",", 1);
+        sb_csv_field(&b, ill);  sb_put(&b, ",", 1);
+        sb_csv_field(&b, ez);   sb_put(&b, ",", 1);
+        sb_csv_field(&b, hd);   sb_put(&b, ",", 1);
+        sb_csv_field(&b, in);   sb_put(&b, ",", 1);
+        sb_csv_field(&b, at);   sb_put(&b, "\n", 1);
+        rows++;
+        if (b.oom) break;
+    }
+    if (b.oom || !b.buf) {
+        free(b.buf);
+        set_err(err, errlen, "内存不足");
+        return -1;
+    }
+    if (rows == 0) {
+        free(b.buf);
+        set_err(err, errlen, "曲库里一首曲目都没有");
+        return -1;
+    }
+    *out = b.buf;
+    if (outlen) *outlen = b.len;
+    return 0;
 }
 
 int ps_meta_parse_csv(const char *text, size_t len, ps_song **out, int *outn,
@@ -712,6 +937,19 @@ int ps_meta_install(const char *url_in, char *err, int errlen)
         if (fn > 0 && fn < 1024) wide_to_utf8(wfull, source, sizeof(source));
     }
 
+    /* phi-plugin 的 info.csv 是 TSV，先转成 songs.csv 的列格式 */
+    if (is_phi_tsv(text, len)) {
+        char *conv = NULL;
+        size_t convlen = 0;
+        if (phi_tsv_to_csv(text, len, &conv, &convlen, err, errlen) != 0) {
+            free(text);
+            return -1;
+        }
+        free(text);
+        text = conv;
+        len = convlen;
+    }
+
     /* 整份校验，有一行不对就拒绝，不做部分合并 */
     ps_song *arr = NULL;
     int n = 0;
@@ -774,6 +1012,28 @@ int ps_meta_install(const char *url_in, char *err, int errlen)
         return -1;
     }
     return g_count;
+}
+
+int ps_meta_install_latest(char *err, int errlen)
+{
+    if (err && errlen > 0) err[0] = 0;
+    const char *list[8];
+    int n = latest_sources(list, 8);
+    if (n <= 0) {
+        set_err(err, errlen, "没有可用的曲库来源");
+        return -1;
+    }
+    char all[1500] = "";
+    for (int i = 0; i < n; i++) {
+        char e[256] = "";
+        int rc = ps_meta_install(list[i], e, sizeof(e));
+        if (rc >= 0) return rc;
+        size_t cur = strlen(all);
+        snprintf(all + cur, sizeof(all) - cur, "%s%s：%s",
+                 cur ? "；" : "", list[i], e[0] ? e : "失败");
+    }
+    set_err(err, errlen, "自动获取失败：%s", all);
+    return -1;
 }
 
 int ps_meta_reset(char *err, int errlen)

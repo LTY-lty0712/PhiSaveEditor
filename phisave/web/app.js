@@ -1332,7 +1332,7 @@
     ${viewMetaCard()}`;
   }
 
-  // 曲库（定数表）在线更新。不内置下载地址，由用户填 URL 或本地路径。
+  // 曲库（定数表）在线更新：可一键从社区源获取最新，也可以手动填 URL / 本地路径。
   function viewMetaCard() {
     const m = state.meta || {};
     const where = m.source === "cache" ? "已导入" : "内置";
@@ -1345,13 +1345,15 @@
         <div class="sub">当前：${where} ${m.rows ? m.rows + " 首" : ""}${when ? " · 导入于 " + esc(when) : ""}</div>
       </div></div>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
-        <input type="text" id="metaurl" placeholder="https://…/songs.csv 或本地 songs.csv 路径"
-               style="flex:1;min-width:260px" />
-        <button class="btn" data-act="meta-update">导入</button>
+        <button class="btn" data-act="meta-latest">自动获取最新</button>
+        <input type="text" id="metaurl" placeholder="可选：songs.csv / phi-plugin info.csv 地址或本地路径"
+               style="flex:1;min-width:220px" />
+        <button class="btn ghost" data-act="meta-update">导入</button>
         <button class="btn ghost" data-act="meta-reset"${m.source === "cache" ? "" : " disabled"}>退回内置</button>
       </div>
       <div class="hint" style="margin-top:10px">
-        游戏加了新曲而这里查不到时，导入一份新的 songs.csv 即可，不用重装。
+        游戏加了新曲而这里查不到时，点「自动获取最新」从社区源（phi-plugin）拉一份最新定数表，
+        也可以手动导入 songs.csv 或 phi-plugin 的 info.csv，不用重装。
         需要包含 <code>id, name, EZ, HD, IN, AT</code> 列；导入前会整份校验，有一行不对就拒绝。
         ${m.url ? "<br>上次导入来源：" + esc(m.url) : ""}
       </div>
@@ -1530,10 +1532,25 @@
       $("#view").scrollTop = 0;
     },
     "diff-reload"() { loadDiff(); },
+    async "meta-latest"() {
+      const btn = document.querySelector('[data-act="meta-latest"]');
+      if (btn) { btn.disabled = true; btn.textContent = "获取中…"; }
+      try {
+        const r = await (await api("/api/meta/update", {})).json();
+        state.meta = r.status;
+        await refreshSongs();
+        const extra = r.added ? `（新增 ${r.added} 首）` : "";
+        toast(`已获取最新曲库：${r.rows} 首${extra}`, "ok");
+        render();
+      } catch (e) {
+        toast("自动获取失败：" + e.message, "bad");
+        if (btn) { btn.disabled = false; btn.textContent = "自动获取最新"; }
+      }
+    },
     async "meta-update"() {
       const inp = $("#metaurl");
       const url = (inp && inp.value || "").trim();
-      if (!url) { toast("先填曲库地址或本地文件路径", "bad"); return; }
+      if (!url) { toast("先填曲库地址或本地文件路径，或直接点「自动获取最新」", "bad"); return; }
       const btn = document.querySelector('[data-act="meta-update"]');
       if (btn) { btn.disabled = true; btn.textContent = "导入中…"; }
       try {

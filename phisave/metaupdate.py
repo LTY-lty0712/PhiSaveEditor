@@ -1,13 +1,21 @@
 """曲库（定数表）在线更新。
 
 内置的 ``phisave/data/songs.csv`` 是发版时打包的那一份。游戏更新加了新曲之后，
-内置表里查不到，这些曲子的 RKS 就会少算。这个模块让用户从任意 URL 或本地文件
-导入一份新的 ``songs.csv``，存到用户目录，下次启动优先用缓存那份。
+内置表里查不到，这些曲子的 RKS 就会少算。这个模块负责把新的曲库装到用户目录
+（``~/.phisave/songs.csv``），下次启动优先用缓存那份。
+
+两种用法：
+
+- **自动获取最新**：不传 URL 时按顺序尝试 ``LATEST_SOURCES`` 里的社区源
+  （Catrong/phi-plugin 的 ``resources/info/info.csv``，TSV 格式，会自动转成
+  ``songs.csv`` 的列格式），第一个成功的就装上。源站挂了会自动换下一个。
+- **手动导入**：传任意 http(s) 地址或本地路径，格式可以是 ``songs.csv``，
+  也可以是 phi-plugin 的 ``info.csv``。
 
 设计上的取舍：
 
-- **不内置下载地址**。仓库是私有的，raw 链接需要 token；社区镜像又随时可能没。
-  所以只接受用户显式给的 URL 或路径，避免出现"默认地址 404 但功能看起来正常"。
+- **内置一组社区源候选，而不是只认一个地址**。社区镜像随时可能没，所以逐个尝试，
+  并把每个来源的失败原因都带回来；全部失败时明确报错，不会悄悄退回内置表。
 - **严格校验**。表格式错一行就整份拒绝，不做部分合并——曲库错位比缺数据更难查。
 - **缓存可以随时清掉**，清掉就退回内置表，不会把程序搞坏。
 """
@@ -38,9 +46,60 @@ MIN_ROWS = 50
 
 TIMEOUT = 20
 
+#: 自动获取最新曲库时的候选来源（按顺序尝试，第一个成功就用）。
+#: 都是 Catrong/phi-plugin 的 ``resources/info/info.csv``：TSV，列比 songs.csv 多，
+#: 导入时会自动转成 songs.csv 的列格式。优先走 jsDelivr（国内一般能直连），
+#: 再是 GitHub raw，最后是 jsDelivr 的 fastly 节点。
+#: 环境变量 ``PHISAVE_META_SOURCES``（分号分隔）可以覆盖这份列表（测试 / 镜像用）。
+LATEST_SOURCES = (
+    "https://cdn.jsdelivr.net/gh/Catrong/phi-plugin@main/resources/info/info.csv",
+    "https://raw.githubusercontent.com/Catrong/phi-plugin/main/resources/info/info.csv",
+    "https://fastly.jsdelivr.net/gh/Catrong/phi-plugin@main/resources/info/info.csv",
+)
+
+#: songs.csv 的列；phi-plugin 的 info.csv 转过来时按这个顺序输出
+SONGS_COLUMNS = ("id", "name", "composer", "illustrator", "EZ", "HD", "IN", "AT")
+
 
 class MetaError(Exception):
     """导入失败。消息直接给用户看。"""
+
+
+def latest_sources() -> list[str]:
+    """自动获取时按顺序尝试的来源列表。"""
+    env = (os.environ.get("PHISAVE_META_SOURCES") or "").strip()
+    if env:
+        return [u.strip() for u in env.split(";") if u.strip()]
+    return list(LATEST_SOURCES)
+
+
+def is_phi_table(text: str) -> bool:
+    """判断是不是 phi-plugin 的 info.csv（TSV，表头有 song 列）。"""
+    first = text.split("\n", 1)[0].rstrip("\r")
+    if "\t" not in first:
+        return False
+    cols = [c.strip() for c in first.split("\t")]
+    return "id" in cols and "song" in cols and "EZ" in cols and "HD" in cols and "IN" in cols
+
+
+def convert_phi(text: str) -> str:
+    """把 phi-plugin 的 info.csv（TSV）转成 songs.csv 的列格式。
+
+    只保留 id / name / composer / illustrator / EZ / HD / IN / AT；
+    定数缺失的难度留空（与 songs.csv 一致）。空 id 的行丢掉。
+    """
+    reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(SONGS_COLUMNS)
+    for row in reader:
+        sid = (row.get("id") or "").strip()
+        if not sid:
+            continue
+        name = (row.get("song") or "").strip() or sid
+        vals = [sid, name] + [(row.get(k) or "").strip() for k in SONGS_COLUMNS[2:]]
+        w.writerow(vals)
+    return out.getvalue()
 
 
 # --------------------------------------------------------------------------
@@ -131,10 +190,26 @@ def validate(text: str) -> dict:
 # --------------------------------------------------------------------------
 
 
-def install(url: str) -> dict:
-    """从 url 拉一份曲库并装成缓存。返回统计信息。"""
+def install(url: str | None = None) -> dict:
+    """装一份曲库缓存。
+
+    - ``url`` 为空 / ``None``：自动获取最新——按顺序尝试 :func:`latest_sources`，
+      第一个成功的就用；全部失败抛 :class:`MetaError`，消息里列出每个来源的原因。
+    - 否则从 ``url``（http(s)://、file:// 或本地路径）拉取并导入；输入可以是
+      ``songs.csv``，也可以是 phi-plugin 的 ``info.csv``（自动转列）。
+    """
+    if url is None or not str(url).strip():
+        return _install_latest()
+    return _install_one(str(url).strip())
+
+
+def _install_one(url: str) -> dict:
     text, source = _read_url(url)
+    if is_phi_table(text):
+        text = convert_phi(text)
     info = validate(text)
+
+    old_ids = {s["id"] for s in meta.songs()}
 
     os.makedirs(meta.HOME, exist_ok=True)
     tmp = meta.CACHE_CSV + ".tmp"
@@ -151,7 +226,26 @@ def install(url: str) -> dict:
         )
 
     meta.reload()
-    return {**info, "source": source}
+    new_ids = {s["id"] for s in meta.songs()}
+    return {
+        **info,
+        "source": source,
+        "added": len(new_ids - old_ids),
+        "removed": len(old_ids - new_ids),
+    }
+
+
+def _install_latest() -> dict:
+    errs: list[str] = []
+    for url in latest_sources():
+        try:
+            info = _install_one(url)
+        except MetaError as exc:
+            errs.append(f"{url}：{exc}")
+            continue
+        info["auto"] = True
+        return info
+    raise MetaError("自动获取失败（所有来源都不可用）：\n" + "\n".join(errs))
 
 
 def status() -> dict:
