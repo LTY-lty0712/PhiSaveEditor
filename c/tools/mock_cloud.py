@@ -87,14 +87,21 @@ class Srv(socketserver.ThreadingTCPServer):
 
 
 def main():
+    # exe 的输出是 UTF-8 中文；Windows 控制台默认 cp1252，不重设会在解码 / 打印时炸
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     exe = sys.argv[1] if len(sys.argv) > 1 else r"C:\Temp\t_cloud_create.exe"
     srv = Srv(("127.0.0.1", PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        r = subprocess.run([exe], capture_output=True, text=True, timeout=90)
-        print(r.stdout.strip())
-        if r.stderr.strip():
-            print("stderr:", r.stderr.strip())
+        r = subprocess.run([exe], capture_output=True, timeout=90)
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        print(out)
+        if err:
+            print("stderr:", err)
         posts = [p for m, p in state["requests"] if m == "POST"]
         puts = [p for m, p in state["requests"] if m == "PUT"]
         gets = [p for m, p in state["requests"] if m == "GET"]
