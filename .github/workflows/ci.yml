@@ -102,3 +102,32 @@ jobs:
           name: PhiSave-exe
           path: c/PhiSave.exe
           retention-days: 7
+
+  test-cloud-mock:
+    name: 云上传分支自检 (windows / 本地 mock)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 MinGW-w64 与 Python
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+
+      - name: 编译并用本地 mock LeanCloud 验证新建 / 更新分支
+        shell: msys2 {0}
+        run: |
+          mkdir -p /c/Temp
+          export TMPDIR=/c/Temp TMP=/c/Temp TEMP=/c/Temp LC_ALL=C LANG=C
+          cd c
+          sed 's#https://rak3ffdi.cloud.tds1.tapapis.cn#http://127.0.0.1:8798#' \
+              src/pstaptap.c > /c/Temp/pstaptap_mock.c
+          gcc -std=c11 -O2 -I src -o /c/Temp/t_cloud_create.exe \
+              src/t_cloud_create.c /c/Temp/pstaptap_mock.c \
+              src/pscrypto.c src/pshttp.c src/psjson.c -lwinhttp
+          python tools/mock_cloud.py /c/Temp/t_cloud_create.exe
