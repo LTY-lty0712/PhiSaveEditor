@@ -40,8 +40,8 @@ def test_find_app_browser_common_path(tmp_path, monkeypatch):
 def test_find_app_browser_none(monkeypatch):
     monkeypatch.delenv("PHISAVE_BROWSER", raising=False)
     monkeypatch.setattr(server, "_BROWSERS", ())
-    # 清掉注册表查找：把 os.name 伪装成非 Windows
-    monkeypatch.setattr(server.os, "name", "posix")
+    # 清掉注册表查找：伪装成非 Windows
+    monkeypatch.setattr(server, "_IS_WIN", False)
     assert server._find_app_browser() is None
 
 
@@ -75,6 +75,7 @@ def test_open_app_window_waits_for_window(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_find_app_browser", lambda: str(exe))
     monkeypatch.setattr(server, "_app_profile_dir", lambda port: str(tmp_path / f"p{port}"))
     monkeypatch.setattr(server.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(server, "_IS_WIN", True)
     _FakePopen.launched.clear()
     # 第一次（启动前）只有一个旧窗口；之后多出 101
     seq = iter([{1}, {1}, {1, 101}])
@@ -94,6 +95,7 @@ def test_open_app_window_timeout_returns_none(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_find_app_browser", lambda: str(exe))
     monkeypatch.setattr(server, "_app_profile_dir", lambda port: str(tmp_path / f"p{port}"))
     monkeypatch.setattr(server.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(server, "_IS_WIN", True)
     monkeypatch.setattr(server, "_chrome_windows", lambda: {1})
     # monotonic 每次 +100，第一次就超时
     ticks = iter(range(0, 100000, 100))

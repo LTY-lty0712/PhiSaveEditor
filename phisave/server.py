@@ -319,6 +319,9 @@ def _open(url: str):
 
 # -- 独立窗口（Edge / Chrome 的 --app 模式） --------------------------------
 
+# 窗口句柄检测与注册表查找都是 Windows 专有；非 Windows 直接走默认浏览器
+_IS_WIN = os.name == "nt"
+
 # 常见安装位置；找不到再翻注册表 App Paths。顺序：Edge 优先（Win10/11 自带）。
 _BROWSERS = (
     (
@@ -353,7 +356,7 @@ def _find_app_browser() -> str | None:
             p = os.path.expandvars(c)
             if os.path.isfile(p):
                 return p
-    if os.name == "nt":
+    if _IS_WIN:
         try:
             import winreg
 
@@ -397,7 +400,7 @@ def _app_profile_dir(port: int) -> str:
 
 def _chrome_windows() -> set[int]:
     """当前所有可见的 Chromium 顶层窗口句柄（类名 Chrome_WidgetWin_1）。"""
-    if os.name != "nt":
+    if not _IS_WIN:
         return set()
     try:
         import ctypes
@@ -422,7 +425,7 @@ def _chrome_windows() -> set[int]:
 
 def _wait_new_windows(before: set[int], timeout: float = 12.0) -> set[int] | None:
     """等独立窗口出现：返回新出现的窗口集合；超时返回 None。"""
-    if os.name != "nt":
+    if not _IS_WIN:
         return None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -458,7 +461,7 @@ def _open_app_window(url: str, port: int):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        if os.name == "nt":
+        if _IS_WIN:
             kwargs["creationflags"] = 0x00000008  # DETACHED_PROCESS
         subprocess.Popen(args, **kwargs)
     except OSError:
