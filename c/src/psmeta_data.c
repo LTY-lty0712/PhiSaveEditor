@@ -1,7 +1,7 @@
 /* psmeta_data.c - 由 tools/gen_meta.py 从 data/songs.csv 生成，请勿手改 */
 #include "psmeta.h"
 
-const int PS_SONG_COUNT = 329;
+const int PS_SONG_COUNT = 332;
 
 const ps_song PS_SONGS[] = {
     {"Glaciaxion.SunsetRay", "Glaciaxion", "SunsetRay", {1.0f, 6.5f, 12.6f, -1.0f}},
@@ -311,6 +311,9 @@ const ps_song PS_SONGS[] = {
     {"Cryogenic.CamelliaftPetraGurin", "Cryogenic", "Camellia ft. Petra Gurin", {5.0f, 11.8f, 15.1f, -1.0f}},
     {"OMG.DopamnevszEnsEn", "OMG", "Dopam!ne vs zEnsEn", {3.5f, 8.6f, 15.2f, -1.0f}},
     {"STARGAZERS.proxime", "STARGAZERS", "proxime()", {5.5f, 11.4f, 16.3f, 17.3f}},
+    {"WrittenLines.Iris", "Written Lines", "Iris", {4.5f, 9.5f, 14.7f, -1.0f}},
+    {"PierrotFixer.ルゼ", "Pierrot Fixer", "ルゼ", {5.5f, 12.8f, 16.6f, -1.0f}},
+    {"NeverSayGoodbye.黒魔", "Never Say Goodbye", "黒魔", {6.5f, 12.3f, 16.4f, 17.4f}},
     {"Poseidon.1112vsStar", "Ποσειδών", "1112 vs. Star＊", {6.0f, 8.8f, 12.8f, 16.2f}},
     {"WATER.A39沙包P", "WATER", "A-39/沙包P", {4.5f, 9.5f, 13.6f, -1.0f}},
     {"MiracleForestVIPMix.Rinthlive", "Miracle Forest (VIP Mix)", "Rinth_live", {3.0f, 7.5f, 13.1f, -1.0f}},

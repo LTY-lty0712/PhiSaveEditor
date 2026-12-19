@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,16 +222,92 @@ static int g_ncharts;
 static HWND g_lv;
 static HWND g_edit_score;
 static HWND g_edit_acc;
+static HWND g_chk_selall;       /* 筛选卡里的「全选」复选框 */
+static HWND g_lbl_rechint;      /* 编辑卡里的勾选状态提示 */
 static int g_sel_rec = -1;
 static int g_sel_diff = -1;
 static int g_sort_col = 3;
 static int g_sort_desc = 1;
 static ps_save *g_sort_save;
 
+/* 勾选状态：按 (record 下标 * PS_NDIFF + 难度) 建位图，筛选/排序/重画都不丢。
+   与 Python 版 state.rec.sel 一个意思，只是 key 换成存档里的固定位置。 */
+static unsigned char *g_checked;
+static int g_checked_cap;
+static int g_checked_n;
+static int g_filling;           /* 重建列表期间忽略 LVN_ITEMCHANGED 的勾选回调 */
+
+static void rec_checked_reset(int nrecords)
+{
+    free(g_checked);
+    g_checked = NULL;
+    g_checked_cap = 0;
+    g_checked_n = 0;
+    int cap = nrecords * PS_NDIFF;
+    if (cap <= 0) return;
+    g_checked = (unsigned char *)calloc((size_t)cap, 1);
+    if (g_checked) g_checked_cap = cap;
+}
+
+static int rec_is_checked(int rec, int diff)
+{
+    int key = rec * PS_NDIFF + diff;
+    if (!g_checked || key < 0 || key >= g_checked_cap) return 0;
+    return g_checked[key] != 0;
+}
+
+static void rec_set_checked(int rec, int diff, int on)
+{
+    int key = rec * PS_NDIFF + diff;
+    if (!g_checked || key < 0 || key >= g_checked_cap) return;
+    int cur = g_checked[key] != 0;
+    if (cur == (on ? 1 : 0)) return;
+    g_checked[key] = on ? 1 : 0;
+    g_checked_n += on ? 1 : -1;
+    if (g_checked_n < 0) g_checked_n = 0;
+}
+
+static void rec_checked_clear(void)
+{
+    if (g_checked && g_checked_cap > 0) memset(g_checked, 0, (size_t)g_checked_cap);
+    g_checked_n = 0;
+}
+
+/* 同步「全选」复选框与编辑卡提示文字（勾选数变了就调一次） */
+static void sync_rec_checks(void)
+{
+    if (g_chk_selall) {
+        int total = g_ncharts;
+        int on = 0;
+        for (int i = 0; i < total; i++) {
+            if (rec_is_checked(g_charts[i].rec, g_charts[i].diff)) on++;
+        }
+        SendMessageW(g_chk_selall, BM_SETCHECK,
+                     (total > 0 && on == total) ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+    if (g_lbl_rechint) {
+        wchar_t buf[256];
+        if (g_checked_n > 0)
+            swprintf(buf, 256, L"已勾选 %d 条 · 点「应用修改」批量生效", g_checked_n);
+        else
+            swprintf(buf, 256, L"未勾选 · 只改选中行；填 1000000 自动置 FC");
+        SetWindowTextW(g_lbl_rechint, buf);
+    }
+}
+
+/* 大小写不敏感的子串匹配（曲名里常有英文，用户不会在意大小写） */
 static int lower_match(const char *hay, const char *needle)
 {
     if (!needle || !*needle) return 1;
-    return strstr(hay, needle) != NULL;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
+            i++;
+        if (i == nl) return 1;
+    }
+    return 0;
 }
 
 static float chart_sort_value(const ps_save *s, const chart_ref *c, int col)
@@ -269,15 +346,16 @@ static void fill_records(ps_app *a, HWND lv)
 {
     ps_save *s = a->save;
     if (!lv) return;
+    g_filling = 1;
     ListView_DeleteAllItems(lv);
     free(g_charts);
     g_charts = NULL;
     g_ncharts = 0;
-    if (!s) return;
+    if (!s) { g_filling = 0; return; }
 
     int cap = s->rec.nrecords * PS_NDIFF + 8;
     chart_ref *arr = (chart_ref *)malloc(sizeof(chart_ref) * (size_t)cap);
-    if (!arr) return;
+    if (!arr) { g_filling = 0; return; }
 
     char filt[128];
     strncpy(filt, a->filter, sizeof(filt) - 1);
@@ -291,7 +369,13 @@ static void fill_records(ps_app *a, HWND lv)
             for (int k = 0; k < PS_NDIFF; k++) if (r->lv[k].present) any = 1;
             if (!any) continue;
         }
-        if (!lower_match(r->name, filt)) continue;
+        if (filt[0]) {
+            /* 同时匹配存档里的 id 和曲库里的显示名，和 Python 版一致 */
+            const ps_song *sg = ps_meta_find(r->name);
+            char hay[512];
+            snprintf(hay, sizeof(hay), "%s %s", r->name, sg ? sg->name : "");
+            if (!lower_match(hay, filt)) continue;
+        }
         for (int k = 0; k < PS_NDIFF; k++) {
             if (!r->lv[k].present) continue;
             arr[n].rec = i;
@@ -344,9 +428,15 @@ static void fill_records(ps_app *a, HWND lv)
         ListView_SetItemText(lv, row, 3, wscore);
         ListView_SetItemText(lv, row, 4, wacc);
         ListView_SetItemText(lv, row, 5, wfc);
+        /* 行首复选框（LVS_EX_CHECKBOXES）：1 = 未勾，2 = 已勾 */
+        ListView_SetItemState(lv, row,
+            INDEXTOSTATEIMAGEMASK(rec_is_checked(arr[i].rec, arr[i].diff) ? 2 : 1),
+            LVIS_STATEIMAGEMASK);
     }
     SendMessageW(lv, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(lv, NULL, TRUE);
+    g_filling = 0;
+    sync_rec_checks();
 
     wchar_t st[128];
     swprintf(st, 128, L"共 %d 条谱面成绩", n);
@@ -365,10 +455,35 @@ static void load_selection_into_editors(void)
     SetWindowTextW(g_edit_acc, buf);
 }
 
+/* 写入一条成绩并做一致性校正：游戏会校验「分数 / ACC / FC 标记」三者自洽，
+   不自洽的记录会被整条丢弃（表现就是"改了不生效"）。
+   - 满分 1000000 必然是全连，必须同时置 FC 位、ACC 100
+   - ACC 100 且已标 FC，则分数必然也是满分 */
+static void apply_record_score(ps_record *r, int d, int score, float acc)
+{
+    r->lv[d].score = score;
+    r->lv[d].acc = acc;
+    if (r->lv[d].score >= 1000000) {
+        r->lv[d].score = 1000000;
+        r->lv[d].acc = 100.0f;
+        r->fc |= (1 << d);
+    } else if (r->lv[d].acc >= 100.0f) {
+        r->lv[d].acc = 100.0f;
+        if ((r->fc >> d) & 1) r->lv[d].score = 1000000;
+    } else if (r->lv[d].acc >= 99.9999f) {
+        r->lv[d].acc = 99.99f;
+    }
+}
+
 void view_records_build(ps_app *a)
 {
     ps_save *s = a->save;
     if (!s) return;
+
+    /* 进页面时清空勾选（换了存档或重建页面都不该沿用旧的勾选） */
+    rec_checked_reset(s->rec.nrecords);
+    g_chk_selall = NULL;
+    g_lbl_rechint = NULL;
 
     RECT cr;
     GetClientRect(a->hcontent, &cr);
@@ -395,6 +510,13 @@ void view_records_build(ps_app *a)
                      x + 368, y + 24, 140, 24, ID_CHK_RECONLY, th_f_body);
     SendMessageW(cb, BM_SETCHECK, a->rec_only ? BST_CHECKED : BST_UNCHECKED, 0);
 
+    /* 全选当前列表 + 清空勾选 */
+    u8_to_w("全选", wt, 128);
+    g_chk_selall = ui_add(a->hpage, L"BUTTON", wt, BS_AUTOCHECKBOX,
+                          x + 522, y + 24, 66, 24, ID_CHK_SELALL, th_f_body);
+    u8_to_w("清空勾选", wt, 128);
+    ui_button(a->hpage, wt, x + 600, y + 23, 88, 26, ID_BTN_SEL_CLEAR, 0);
+
     /* 表格卡 */
     y += 76 + 16;
     int card_h = H - y - 108;
@@ -406,7 +528,7 @@ void view_records_build(ps_app *a)
                      x + 12, y + 12, cw - 24, card_h - 24,
                      ID_LIST_RECORDS, th_f_body);
     ListView_SetExtendedListViewStyle(lv,
-        LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
 
     int listw = cw - 24;
     int fixed = 62 + 62 + 96 + 96 + 52;
@@ -432,39 +554,35 @@ void view_records_build(ps_app *a)
     y += card_h + 16;
     ui_card(x, y, cw, 76);
 
-    u8_to_w("选中行：分数", wt, 128);
+    u8_to_w("分数", wt, 128);
     ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE,
-           x + 24, y + 22, 96, 28, 0, th_f_body);
+           x + 24, y + 22, 44, 28, 0, th_f_body);
     g_edit_score = ui_add(a->hpage, L"EDIT", L"",
                           WS_BORDER | ES_AUTOHSCROLL | ES_NUMBER | ES_RIGHT,
-                          x + 124, y + 22, 110, 28, ID_EDIT_BASE + 900, th_f_body);
+                          x + 72, y + 22, 110, 28, ID_EDIT_BASE + 900, th_f_body);
 
     u8_to_w("ACC", wt, 128);
     ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE,
-           x + 252, y + 22, 44, 28, 0, th_f_body);
+           x + 196, y + 22, 40, 28, 0, th_f_body);
     g_edit_acc = ui_add(a->hpage, L"EDIT", L"",
                         WS_BORDER | ES_AUTOHSCROLL | ES_RIGHT,
-                        x + 298, y + 22, 110, 28, ID_EDIT_BASE + 901, th_f_body);
+                        x + 240, y + 22, 110, 28, ID_EDIT_BASE + 901, th_f_body);
 
     u8_to_w("应用修改", wt, 128);
-    ui_button(a->hpage, wt, x + 428, y + 21, 100, 30, ID_BTN_APPLY, 1);
+    ui_button(a->hpage, wt, x + 362, y + 21, 100, 30, ID_BTN_APPLY, 1);
 
-    /* 提示文字按剩余宽度挑一个能放下的版本，窄窗口下不会顶出卡片右边缘 */
-    int avail = cw - 548 - 24;
-    const char *hint = NULL;
-    if (avail >= 430) hint = "ACC 用百分数；填 1000000 会自动置 FC 并把 ACC 设为 100";
-    else if (avail >= 190) hint = "填 1000000 会自动置 FC";
-    else if (avail >= 90) hint = "ACC 用百分数";
-    if (hint) {
-        u8_to_w(hint, wt, 128);
-        ui_add(a->hpage, L"STATIC", wt, SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS,
-               x + 548, y + 22, avail < 440 ? avail : 440, 28, 0, th_f_small);
-    }
+    /* 勾选状态提示（sync_rec_checks 会填内容） */
+    int hintw = cw - 474 - 24;
+    if (hintw < 120) hintw = 120;
+    g_lbl_rechint = ui_add(a->hpage, L"STATIC", L"",
+                           SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                           x + 474, y + 22, hintw, 28, 0, th_f_small);
 
     g_sel_rec = -1;
     g_sel_diff = -1;
     SetWindowTextW(g_edit_score, L"");
     SetWindowTextW(g_edit_acc, L"");
+    sync_rec_checks();
 }
 
 /* ------------------------------------------------------------------ */
@@ -841,7 +959,6 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
             return;
         }
         if (a->view == PS_VIEW_RECORDS) {
-            if (g_sel_rec < 0) { ui_status(L"先在列表里选中一行", 2); return; }
             wchar_t buf[64];
             GetWindowTextW(g_edit_score, buf, 64);
             int score = _wtoi(buf);
@@ -856,33 +973,47 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
                 ui_status(L"ACC 必须在 0 ~ 100 之间", 2);
                 return;
             }
-            ps_record *r = &a->save->rec.records[g_sel_rec];
-            int d = g_sel_diff;
-            r->lv[d].score = score;
-            r->lv[d].acc = acc;
 
-            /* 一致性校正：游戏会校验「分数 / ACC / FC 标记」三者是否自洽，
-               不自洽的记录会被整条丢弃（表现就是"改了不生效"）。
-               - 满分 1000000 必然是全连，必须同时置 FC 位、ACC 100
-               - ACC 100 且已标 FC，则分数必然也是满分 */
-            if (r->lv[d].score >= 1000000) {
-                r->lv[d].score = 1000000;
-                r->lv[d].acc = 100.0f;
-                r->fc |= (1 << d);
-            } else if (r->lv[d].acc >= 100.0f) {
-                r->lv[d].acc = 100.0f;
-                if ((r->fc >> d) & 1) r->lv[d].score = 1000000;
+            /* 目标：勾选了行就批量改所有勾选项；一条都没勾时只改列表里选中的那一行 */
+            ps_recdata *rd = &a->save->rec;
+            int targets = 0, phi_cnt = 0;
+
+            if (g_checked_n > 0) {
+                for (int i = 0; i < rd->nrecords; i++) {
+                    for (int d = 0; d < PS_NDIFF; d++) {
+                        if (!rd->records[i].lv[d].present) continue;
+                        if (!rec_is_checked(i, d)) continue;
+                        apply_record_score(&rd->records[i], d, score, acc);
+                        targets++;
+                        if (rd->records[i].lv[d].score == 1000000) phi_cnt++;
+                    }
+                }
             } else {
-                /* 没满分就不可能 ACC 满，反之亦然 */
-                if (r->lv[d].acc >= 99.9999f) r->lv[d].acc = 99.99f;
+                if (g_sel_rec < 0 || g_sel_rec >= rd->nrecords ||
+                    g_sel_diff < 0 || g_sel_diff >= PS_NDIFF) {
+                    ui_status(L"先勾选要批量修改的曲目，或在列表里选中一行", 2);
+                    return;
+                }
+                apply_record_score(&rd->records[g_sel_rec], g_sel_diff, score, acc);
+                targets = 1;
+                if (rd->records[g_sel_rec].lv[g_sel_diff].score == 1000000) phi_cnt = 1;
             }
 
             ui_mark_dirty();
-            if (r->lv[d].score == 1000000)
-                ui_status(L"成绩已修改 · 满分已自动标记 FC 并置 ACC 100", 1);
-            else
-                ui_status(L"成绩已修改", 1);
             fill_records(a, g_lv);
+
+            wchar_t msg[128];
+            if (targets > 1) {
+                if (phi_cnt == targets)
+                    swprintf(msg, 128, L"已批量修改 %d 条成绩 · 满分项已自动置 FC 与 ACC 100", targets);
+                else
+                    swprintf(msg, 128, L"已批量修改 %d 条成绩", targets);
+                ui_status(msg, 1);
+            } else if (phi_cnt) {
+                ui_status(L"成绩已修改 · 满分已自动标记 FC 并置 ACC 100", 1);
+            } else {
+                ui_status(L"成绩已修改", 1);
+            }
         }
         return;
     }
@@ -907,6 +1038,35 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
         return;
     }
 
+    /* 全选 / 取消全选当前列表（只作用于筛选后可见的行） */
+    if (id == ID_CHK_SELALL && code == BN_CLICKED) {
+        HWND h = a->hpage ? GetDlgItem(a->hpage, ID_CHK_SELALL) : NULL;
+        int on = h && (SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        g_filling = 1;
+        for (int i = 0; i < g_ncharts; i++) {
+            rec_set_checked(g_charts[i].rec, g_charts[i].diff, on);
+            if (g_lv)
+                ListView_SetItemState(g_lv, i,
+                    INDEXTOSTATEIMAGEMASK(on ? 2 : 1), LVIS_STATEIMAGEMASK);
+        }
+        g_filling = 0;
+        sync_rec_checks();
+        return;
+    }
+
+    if (id == ID_BTN_SEL_CLEAR && code == BN_CLICKED) {
+        rec_checked_clear();
+        g_filling = 1;
+        for (int i = 0; i < g_ncharts; i++) {
+            if (g_lv)
+                ListView_SetItemState(g_lv, i, INDEXTOSTATEIMAGEMASK(1),
+                                      LVIS_STATEIMAGEMASK);
+        }
+        g_filling = 0;
+        sync_rec_checks();
+        return;
+    }
+
     if (code == EN_KILLFOCUS || code == BN_CLICKED)
         ui_mark_dirty();
 }
@@ -924,6 +1084,17 @@ void view_on_notify(ps_app *a, NMHDR *hdr)
 
     if (hdr->idFrom == ID_LIST_RECORDS && hdr->code == LVN_ITEMCHANGED) {
         NMLISTVIEW *nm = (NMLISTVIEW *)hdr;
+        /* 行首复选框的勾选变化：LVIS_STATEIMAGEMASK 里 1=未勾 2=已勾 */
+        if (!g_filling && (nm->uChanged & LVIF_STATE) && nm->lParam) {
+            UINT oldimg = (nm->uOldState & LVIS_STATEIMAGEMASK) >> 12;
+            UINT newimg = (nm->uNewState & LVIS_STATEIMAGEMASK) >> 12;
+            if (oldimg != newimg && (oldimg || newimg)) {
+                int rec = (int)(nm->lParam >> 8);
+                int diff = (int)(nm->lParam & 0xFF);
+                rec_set_checked(rec, diff, newimg == 2);
+                sync_rec_checks();
+            }
+        }
         if (nm->uNewState & LVIS_SELECTED) {
             g_sel_rec = (int)(nm->lParam >> 8);
             g_sel_diff = (int)(nm->lParam & 0xFF);

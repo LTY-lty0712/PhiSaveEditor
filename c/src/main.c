@@ -820,7 +820,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: {
         int id = LOWORD(wp);
         int code = HIWORD(wp);
-        if (code == BN_CLICKED || code == EN_KILLFOCUS || code == CBN_SELCHANGE)
+        /* EN_CHANGE 不能漏：成绩页的曲名筛选框靠它实时过滤 */
+        if (code == BN_CLICKED || code == EN_CHANGE || code == EN_KILLFOCUS ||
+            code == CBN_SELCHANGE)
             view_on_command(&g_app, id, code, (HWND)lp);
         return 0;
     }

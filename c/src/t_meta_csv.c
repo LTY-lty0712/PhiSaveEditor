@@ -87,7 +87,7 @@ int main(int argc, char **argv)
     int n = 0;
     char err[512] = "";
     CHECK(ps_meta_parse_csv(text, len, &arr, &n, err, sizeof(err)) == 0, err);
-    CHECK(n == 329, "内置曲库应为 329 首");
+    CHECK(n == 332, "内置曲库应为 332 首");
     ps_song *dest = NULL;
     int dn = 0;
     for (int i = 0; i < n; i++) {
@@ -135,8 +135,17 @@ int main(int argc, char **argv)
     /* 3) 内置表在没缓存时生效 */
     CHECK(ps_meta_reload() == 0, "没缓存时应退回内置表");
     CHECK(ps_meta_from_cache() == 0, "from_cache 应为 0");
-    CHECK(ps_meta_count() == 329, "内置 329 首");
+    CHECK(ps_meta_count() == 332, "内置 332 首");
     CHECK(ps_meta_find("ATHAZA.LeaF.0") != NULL, "内置表能查到 ATHAZA");
+    /* 4.2.0 新增的三首（v1.13.0 补进内置表） */
+    {
+        const ps_song *a1 = ps_meta_find("WrittenLines.Iris.0");
+        const ps_song *a2 = ps_meta_find("PierrotFixer.ルゼ.0");
+        const ps_song *a3 = ps_meta_find("NeverSayGoodbye.黒魔.0");
+        CHECK(a1 && a1->diff[2] > 14.69f && a1->diff[2] < 14.71f, "Written Lines IN 14.7");
+        CHECK(a2 && a2->diff[2] > 16.59f && a2->diff[2] < 16.61f, "Pierrot Fixer IN 16.6");
+        CHECK(a3 && a3->diff[3] > 17.39f && a3->diff[3] < 17.41f, "Never Say Goodbye AT 17.4");
+    }
 
     /* 4) 从本地文件导入一份自定义曲库 */
     char *custom = make_csv(60, 0);
@@ -194,7 +203,7 @@ int main(int argc, char **argv)
     /* 8) reset 退回内置 */
     CHECK(ps_meta_reset(err, sizeof(err)) == 1, "reset 应删掉缓存");
     CHECK(ps_meta_from_cache() == 0, "reset 后应退回内置");
-    CHECK(ps_meta_count() == 329, "reset 后 329 首");
+    CHECK(ps_meta_count() == 332, "reset 后 332 首");
     CHECK(ps_meta_find("TestSong.Composer.0") == NULL, "reset 后自定义曲目应消失");
     CHECK(ps_meta_find("ATHAZA.LeaF.0") != NULL, "reset 后内置曲目回来");
     CHECK(ps_meta_reset(err, sizeof(err)) == 0, "再 reset 应返回 0");
@@ -202,7 +211,7 @@ int main(int argc, char **argv)
     /* 9) 缓存被改坏时自动退回内置表 */
     write_file("C:\\Temp\\phisave_meta_test\\songs.csv", "garbage\nnot a csv\n");
     CHECK(ps_meta_reload() == 0, "坏缓存应被忽略");
-    CHECK(ps_meta_from_cache() == 0 && ps_meta_count() == 329, "坏缓存应退回内置表");
+    CHECK(ps_meta_from_cache() == 0 && ps_meta_count() == 332, "坏缓存应退回内置表");
     DeleteFileW(L"C:\\Temp\\phisave_meta_test\\songs.csv");
 
     /* 10) RKS 用动态曲库算：只有 TestSong 一首有定数时 RKS 只来自它 */

@@ -10,7 +10,7 @@ build.bat
 
 需要 MinGW-w64 的 gcc（推荐 `winget install BrechtSanders.WinLibs.POSIX.UCRT`）。
 
-产物是 `PhiSave.exe`，约 190 KB，无外部依赖（曲库数据已编译进程序）。
+产物是 `PhiSave.exe`，约 190 KB，无外部依赖（内置曲库 332 首已编译进程序）。
 
 > **构建脚本里那几行环境变量不要删。** MinGW 的 as/ld 在含中文的路径下会报 `Illegal byte sequence`，
 > 必须把临时目录指到 `C:\Temp` 并把 locale 设成 `C`，否则编译直接失败。
@@ -54,7 +54,7 @@ MD5 / SHA1 / HMAC-SHA1 / Base64（`pscrypto.c`），签名算法与官方 SDK �
 | 总览 | RKS（Φ + Best19 实时重算）、谱面统计、课题分、货币、章节进度条 |
 | 剧情进度 | 第八/九章全部开关、曲目解锁位、生命档位、密码、completed 章节串 |
 | 章节解锁 | 8 个批量操作：全通关、全解锁、Key 置位 / 清零、回退 |
-| 成绩记录 | 785 条谱面表格，可筛选、按任意列排序，选中后改分数 / ACC |
+| 成绩记录 | 785 条谱面表格，可筛选、按任意列排序；行首复选框 + 「全选 / 清空勾选」批量改分数 / ACC |
 | 货币与解锁 | 5 种货币、课题分、三个隐藏曲解锁位、单曲解锁位 |
 | 收藏与 Key | 328 个 Key 的五项状态与 flags，选中一行后可改类型位与 flags |
 | 游戏设置 | 4 个开关 + 设备名 + 亮度 / 三种音量 / 偏移 / 按键缩放 + 曲库（定数表）导入 |
@@ -152,7 +152,7 @@ python tools/gen_meta.py
 ### 自检
 
 ```bash
-# 曲库 CSV 解析 / 导入 / 回退（49 项断言，用临时 PHISAVE_HOME，不碰真实缓存）
+# 曲库 CSV 解析 / 导入 / 回退（52 项断言，用临时 PHISAVE_HOME，不碰真实缓存）
 gcc -std=c11 -O2 -o t_meta_csv.exe src/t_meta_csv.c src/psmeta.c src/psmeta_data.c src/pshttp.c -lwinhttp
 t_meta_csv.exe ../phisave/data/songs.csv
 ```

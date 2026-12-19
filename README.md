@@ -277,7 +277,7 @@ phisave/
 ├── server.py     本地 HTTP 服务（127.0.0.1）
 └── cli.py        命令行
     web/          界面（原生 JS，无构建步骤），随包分发
-    data/         songs.csv 329 首曲目（名称与定数）+ chapters.json 章节映射
+    data/         songs.csv 332 首曲目（4.2.0 名称与定数）+ chapters.json 章节映射
                   songs.csv 可用 `phisave meta update` 换掉，缓存到 ~/.phisave/songs.csv
 c/                C 语言重写 + Win32 原生界面（见 c/README.md）
 samples/          一份伪造的演示存档，可以直接拖进界面体验
