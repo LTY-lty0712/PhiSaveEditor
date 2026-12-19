@@ -11,4 +11,4 @@
 ``tests/test_version.py`` 会校验 C 版头文件与本文件一致，CI 上跑。
 """
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"

@@ -45,15 +45,22 @@ int ps_tap_session(const char *token_json, int intl,
                    char *session, int cap, char *nick, int nickcap,
                    char *err, int errlen);
 
-/* 下载云存档 */
+/* 下载云存档。
+   返回 0 = 下载成功（data/len 是存档字节）；
+        1 = 登录成功但账号还没有云端存档（meta->user_object_id 已填，save_object_id 为空，
+            之后上传会新建一条 _GameSave）；
+       -1 = 失败，原因写进 err。 */
 int ps_cloud_download(const char *session, int intl,
                       unsigned char **data, size_t *len, ps_cloud_meta *meta,
                       char *nick, int nickcap, char *err, int errlen);
 
-/* 上传存档：summary_b64 传 NULL 表示沿用云端原有的 summary */
+/* 上传存档：summary_b64 传 NULL 表示沿用云端原有的 summary。
+   meta->save_object_id 为空时新建一条 _GameSave，新记录 id 写进 out_save_id
+   （之后上传就能直接更新这条）。 */
 int ps_cloud_upload(const char *session, int intl, const ps_cloud_meta *meta,
                     const unsigned char *data, size_t len,
                     const char *summary_b64, char *err, int errlen,
-                    char *out_url, int urlcap);
+                    char *out_url, int urlcap,
+                    char *out_save_id, int idcap);
 
 #endif

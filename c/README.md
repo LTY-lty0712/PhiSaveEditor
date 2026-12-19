@@ -34,6 +34,11 @@ MD5 / SHA1 / HMAC-SHA1 / Base64（`pscrypto.c`），签名算法与官方 SDK �
 > 上传完成后会把新文件**重新下载回来比对 MD5**，不一致直接报错——指针已经切过去了，
 > 这一步失败说明云端可能是坏档，别当成功处理。
 
+**账号里还没有云端存档也能用**：登录时如果查询不到 `_GameSave` 记录，不算失败，
+只记住账号 id 并提示「云端还没有存档记录」；这时点上传会用当前存档 `POST` 新建一条
+（字段与更新完全一致，同 Python 版 `cloud.upload` 的新建分支），成功后记住新记录 id，
+之后再上传就走 `PUT` 更新。新建时会弹专门的确认框，不会和「覆盖云端进度」混在一起。
+
 对话框右上角有「国际服」开关。国际服走 `kviehlel.cloud.ap-sg.tapapis.com`
 和独立的 client_id，与国服完全隔离，选错会提示登录失败。
 
@@ -121,7 +126,9 @@ src/
   views.c         基础信息（自绘）/ 剧情 / 货币 / 设置 / 资料
   views2.c        章节快捷操作 / 成绩表 / Key 表 / 原始数据
   main.c          窗口框架、标签栏、滚动、文件操作
-  t_*.c           自检程序（不参与 GUI 编译；t_meta_csv.c 是曲库更新自检）
+  t_*.c           自检程序（不参与 GUI 编译；t_meta_csv.c 曲库自检，t_cloud_create.c 云上传分支自检）
+tools/
+  mock_cloud.py   本地 mock LeanCloud，配合 t_cloud_create.c 验证云上传
 ```
 
 ### 曲库（定数表）在线更新
@@ -150,10 +157,24 @@ gcc -std=c11 -O2 -o t_meta_csv.exe src/t_meta_csv.c src/psmeta.c src/psmeta_data
 t_meta_csv.exe ../phisave/data/songs.csv
 ```
 
+云端上传的两条分支（无记录时 `POST` 新建 / 有记录时 `PUT` 更新，以及失败路径）
+用本地 mock LeanCloud 验证，不连真实云端：
+
+```bash
+# 在 c/ 目录下执行
+# 1) 把 LC 地址改成本地 mock
+sed 's#https://rak3ffdi.cloud.tds1.tapapis.cn#http://127.0.0.1:8798#' src/pstaptap.c > pstaptap_mock.c
+# 2) 编译自检
+gcc -std=c11 -O2 -I src -o t_cloud_create.exe src/t_cloud_create.c pstaptap_mock.c src/pscrypto.c src/pshttp.c src/psjson.c -lwinhttp
+# 3) 起 mock 服务并运行（需要 Python 3）
+python tools/mock_cloud.py t_cloud_create.exe
+```
+
 ## 已知限制
 
-- 上传只更新已有云端记录，不会新建（首次必须在游戏里同步过一次）。
 - 曲库导入在 UI 线程同步下载，服务器很慢时界面会等到超时（20 秒）。
+- 云端新建 `_GameSave` 的流程只对本地 mock 服务验证过（见下），没有用真实账号实跑；
+  首次使用建议先确认账号有备份。
 
 ## 改动预览
 

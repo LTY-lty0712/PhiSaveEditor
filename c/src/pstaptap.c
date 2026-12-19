@@ -491,9 +491,16 @@ int ps_cloud_download(const char *session, int intl,
 
     char furl[2048] = "";
     if (ps_json_get(q.body, "url", furl, sizeof(furl)) != 0 || !furl[0]) {
-        set_err(err, errlen, "该账号没有云端存档，请先在游戏内同步一次");
+        /* 登录成功但账号还没有云端存档：不算失败。把 user id 带回去，
+           用户点上传时直接用 POST 新建一条 _GameSave（与 Python 版一致）。 */
+        if (meta) {
+            meta->save_object_id[0] = 0;
+            meta->n_save_ids = 0;
+            meta->summary_b64[0] = 0;
+            meta->updated_at[0] = 0;
+        }
         ps_http_free(&q);
-        return -1;
+        return 1;
     }
 
     {
@@ -550,15 +557,18 @@ int ps_cloud_download(const char *session, int intl,
 int ps_cloud_upload(const char *session, int intl, const ps_cloud_meta *meta,
                     const unsigned char *data, size_t len,
                     const char *summary_b64, char *err, int errlen,
-                    char *out_url, int urlcap)
+                    char *out_url, int urlcap,
+                    char *out_save_id, int idcap)
 {
     if (out_url && urlcap > 0) out_url[0] = 0;
+    if (out_save_id && idcap > 0) out_save_id[0] = 0;
     const tap_cfg *cfg = &CFG[intl ? 1 : 0];
-    logf_("upload begin: save=%s user=%s intl=%d size=%d",
+    int creating = meta && !meta->save_object_id[0];
+    logf_("upload begin: save=%s user=%s intl=%d size=%d create=%d",
           meta ? meta->save_object_id : "(null)",
-          meta ? meta->user_object_id : "(null)", intl, (int)len);
-    if (!meta || !meta->save_object_id[0] || !meta->user_object_id[0]) {
-        set_err(err, errlen, "缺少云端存档信息，请先登录并下载一次");
+          meta ? meta->user_object_id : "(null)", intl, (int)len, creating);
+    if (!meta || !meta->user_object_id[0]) {
+        set_err(err, errlen, "缺少云端账号信息，请先登录");
         return -1;
     }
 
@@ -746,27 +756,58 @@ int ps_cloud_upload(const char *session, int intl, const ps_cloud_meta *meta,
              meta->user_object_id, meta->user_object_id);
 
     char surl[256];
-    snprintf(surl, sizeof(surl), "%s/1.1/classes/_GameSave/%s",
-             cfg->lc, meta->save_object_id);
-
-    logf_("upload PUT body: %.*s", (int)(strlen(pbody) > 400 ? 400 : strlen(pbody)), pbody);
-
     ps_http sr;
-    int rc = ps_http_do("PUT", surl, pbody, strlen(pbody), "application/json",
-                        hdr, &sr, err, errlen);
-    free(pbody);
-    if (rc != 0) return -1;
+    char new_id[64] = "";
+    int ok = 0;
 
-    logf_("upload PUT HTTP %d: %.*s", sr.status, (int)(sr.len > 400 ? 400 : (int)sr.len),
-          sr.body ? sr.body : "");
+    if (!creating) {
+        /* 已有记录：PUT 更新 */
+        snprintf(surl, sizeof(surl), "%s/1.1/classes/_GameSave/%s",
+                 cfg->lc, meta->save_object_id);
+        logf_("upload PUT body: %.*s", (int)(strlen(pbody) > 400 ? 400 : strlen(pbody)), pbody);
 
-    int ok = (sr.status == 200);
-    if (!ok) {
-        char msg[300];
-        snprintf(msg, sizeof(msg), "更新云存档记录失败（HTTP %d）", sr.status);
-        set_err(err, errlen, msg);
+        int rc = ps_http_do("PUT", surl, pbody, strlen(pbody), "application/json",
+                            hdr, &sr, err, errlen);
+        free(pbody);
+        if (rc != 0) return -1;
+
+        logf_("upload PUT HTTP %d: %.*s", sr.status, (int)(sr.len > 400 ? 400 : (int)sr.len),
+              sr.body ? sr.body : "");
+
+        ok = (sr.status == 200);
+        if (!ok) {
+            char msg[300];
+            snprintf(msg, sizeof(msg), "更新云存档记录失败（HTTP %d）", sr.status);
+            set_err(err, errlen, msg);
+        }
+        ps_http_free(&sr);
+    } else {
+        /* 云端没有记录：POST 新建一条。字段与 PUT 完全一致（同 Python 版 cloud.upload） */
+        snprintf(surl, sizeof(surl), "%s/1.1/classes/_GameSave", cfg->lc);
+        logf_("upload POST body: %.*s", (int)(strlen(pbody) > 400 ? 400 : strlen(pbody)), pbody);
+
+        int rc = ps_http_do("POST", surl, pbody, strlen(pbody), "application/json",
+                            hdr, &sr, err, errlen);
+        free(pbody);
+        if (rc != 0) return -1;
+
+        logf_("upload POST HTTP %d: %.*s", sr.status, (int)(sr.len > 400 ? 400 : (int)sr.len),
+              sr.body ? sr.body : "");
+
+        ok = (sr.status == 200 || sr.status == 201);
+        if (!ok) {
+            char msg[300];
+            snprintf(msg, sizeof(msg), "新建云存档记录失败（HTTP %d）", sr.status);
+            set_err(err, errlen, msg);
+        } else {
+            ps_json_get(sr.body, "objectId", new_id, sizeof(new_id));
+            if (!new_id[0]) {
+                ok = 0;
+                set_err(err, errlen, "新建云存档记录失败：响应里没有 objectId");
+            }
+        }
+        ps_http_free(&sr);
     }
-    ps_http_free(&sr);
 
     /* 7) 回读校验：把刚上传的文件下载回来比 MD5。
        指针这时候已经切过去了，校验失败说明云端可能是坏档，必须报错让用户重传，
@@ -804,6 +845,10 @@ int ps_cloud_upload(const char *session, int intl, const ps_cloud_meta *meta,
     if (ok && out_url && urlcap > 0 && file_url[0]) {
         strncpy(out_url, file_url, (size_t)urlcap - 1);
         out_url[urlcap - 1] = 0;
+    }
+    if (ok && creating && out_save_id && idcap > 0) {
+        strncpy(out_save_id, new_id, (size_t)idcap - 1);
+        out_save_id[idcap - 1] = 0;
     }
     return ok ? 0 : -1;
 }

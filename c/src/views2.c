@@ -1005,7 +1005,7 @@ void view_diff_build(ps_app *a)
 
     /* 直接在预览页操作，避免"改完不知道下一步干什么" */
     {
-        int can_upload = (g_cloud_session[0] && g_cloud_meta.save_object_id[0]);
+        int can_upload = (g_cloud_session[0] != 0);
         wchar_t wb1[64], wb2[64];
         u8_to_w("上传到云端", wb1, 64);
         u8_to_w("导出到文件", wb2, 64);

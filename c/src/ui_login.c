@@ -21,6 +21,7 @@
 #define WM_LOGIN_STATUS  (WM_APP + 11)
 #define WM_LOGIN_DONE    (WM_APP + 12)
 #define WM_LOGIN_FAIL    (WM_APP + 13)
+#define WM_LOGIN_EMPTY   (WM_APP + 14)   /* 登录成功但账号没有云端存档 */
 
 #define DLG_W 460
 #define DLG_H 348
@@ -114,9 +115,16 @@ static DWORD WINAPI LoginThread(LPVOID param)
 
     unsigned char *data = NULL;
     size_t len = 0;
-    if (ps_cloud_download(session, c->intl, &data, &len, &c->meta,
-                          nick, sizeof(nick), err, sizeof(err)) != 0) {
+    int dl = ps_cloud_download(session, c->intl, &data, &len, &c->meta,
+                               nick, sizeof(nick), err, sizeof(err));
+    if (dl < 0) {
         post_fail(err[0] ? err : "下载云存档失败");
+        return 0;
+    }
+    if (dl == 1) {
+        /* 账号还没有云端存档：保留会话，等用户点上传时新建一条 */
+        if (c->stop) return 0;
+        PostMessageW(c->hwnd, WM_LOGIN_EMPTY, 0, 0);
         return 0;
     }
 
@@ -296,6 +304,31 @@ static void finish_success(void)
     }
 }
 
+/* 登录成功但账号没有云端存档：不覆盖当前打开的本地存档，只记住会话与账号 id，
+   之后点上传会用当前存档新建一条云端记录。 */
+static void finish_empty(void)
+{
+    login_ctx *c = &g_login;
+
+    strncpy(g_cloud_session, c->session, sizeof(g_cloud_session) - 1);
+    g_cloud_session[sizeof(g_cloud_session) - 1] = 0;
+    strncpy(g_cloud_nick, c->nick, sizeof(g_cloud_nick) - 1);
+    g_cloud_nick[sizeof(g_cloud_nick) - 1] = 0;
+    g_cloud_intl = c->intl;
+    g_cloud_meta = c->meta;            /* save_object_id 为空 → 上传走新建 */
+    g_cloud_meta.save_object_id[0] = 0;
+    g_cloud_meta.n_save_ids = 0;
+    g_cloud_meta.song_count = 0;
+    g_cloud_meta.key_count = 0;
+    g_app.cloud_ready = 1;
+
+    if (g_app.save) ui_refresh_keep_scroll();
+    if (g_app.save)
+        ui_status(L"已连接账号，云端还没有存档记录  ·  点 ↑ 上传当前存档即可新建一条", 1);
+    else
+        ui_status(L"已连接账号，云端还没有存档记录  ·  先打开一份存档再点上传", 1);
+}
+
 static void close_login(HWND h)
 {
     g_login.stop = 1;
@@ -340,6 +373,11 @@ static LRESULT CALLBACK LoginProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LOGIN_DONE:
         finish_success();
+        close_login(h);
+        return 0;
+
+    case WM_LOGIN_EMPTY:
+        finish_empty();
         close_login(h);
         return 0;
 
@@ -519,10 +557,10 @@ void ui_upload_show(HWND owner)
         ui_status(L"还没有打开存档", 2);
         return;
     }
-    if (!g_cloud_session[0] || !g_cloud_meta.save_object_id[0]) {
+    if (!g_cloud_session[0]) {
         MessageBoxW(owner,
-            L"还没有连接云端账号。\n\n请先点顶栏的云图标登录并下载一次，"
-            L"工具需要先知道你的云端记录才能上传。",
+            L"还没有连接云端账号。\n\n请先点顶栏的云图标登录 TapTap 账号。\n"
+            L"如果账号里还没有云端存档，登录后会直接用当前存档新建一条。",
             L"需要先登录", MB_ICONINFORMATION);
         return;
     }
@@ -530,10 +568,14 @@ void ui_upload_show(HWND owner)
     wchar_t wn[256];
     u8_to_w(g_cloud_nick, wn, 256);
 
+    /* 云端还没有记录：这次上传会新建一条，不存在“覆盖别人存档”的问题，
+       所以不需要做下面的曲目数 / Key 数一致性检查 */
+    int creating = !g_cloud_meta.save_object_id[0];
+
     /* 关键保护：编辑只会改数值，绝不会改变曲目数或 Key 数。
        数量对不上，说明当前打开的不是当初从云端下载的那份存档 —— 拒绝上传，
        否则会把别的存档（比如 demo）覆盖到账号上。 */
-    if (g_cloud_meta.key_count > 0 &&
+    if (!creating && g_cloud_meta.key_count > 0 &&
         (g_app.save->keys.nkeys != g_cloud_meta.key_count ||
          g_app.save->rec.nrecords != g_cloud_meta.song_count)) {
         wchar_t m2[900];
@@ -552,16 +594,29 @@ void ui_upload_show(HWND owner)
     }
 
     wchar_t msg[900];
-    swprintf(msg, 900,
-        L"确定把当前存档上传到云端吗？\n\n"
-        L"账号：%s%s\n"
-        L"内容：%d 首曲目 · %d 个 Key\n"
-        L"这会覆盖云端的现有进度，且无法撤销。\n\n"
-        L"上传后需要在游戏内「同步云存档」才会生效。",
-        wn, g_cloud_intl ? L"（国际服）" : L"",
-        g_app.save->rec.nrecords, g_app.save->keys.nkeys);
-    if (MessageBoxW(owner, msg, L"确认上传", MB_YESNO | MB_ICONWARNING) != IDYES)
-        return;
+    if (creating) {
+        swprintf(msg, 900,
+            L"云端目前没有你的存档记录，确定用当前存档新建一条吗？\n\n"
+            L"账号：%s%s\n"
+            L"内容：%d 首曲目 · %d 个 Key\n"
+            L"新建后这条记录就成为你的云存档，之后上传都会更新它。\n\n"
+            L"上传后需要在游戏内「同步云存档」才会生效。",
+            wn, g_cloud_intl ? L"（国际服）" : L"",
+            g_app.save->rec.nrecords, g_app.save->keys.nkeys);
+        if (MessageBoxW(owner, msg, L"确认新建云端存档", MB_YESNO | MB_ICONWARNING) != IDYES)
+            return;
+    } else {
+        swprintf(msg, 900,
+            L"确定把当前存档上传到云端吗？\n\n"
+            L"账号：%s%s\n"
+            L"内容：%d 首曲目 · %d 个 Key\n"
+            L"这会覆盖云端的现有进度，且无法撤销。\n\n"
+            L"上传后需要在游戏内「同步云存档」才会生效。",
+            wn, g_cloud_intl ? L"（国际服）" : L"",
+            g_app.save->rec.nrecords, g_app.save->keys.nkeys);
+        if (MessageBoxW(owner, msg, L"确认上传", MB_YESNO | MB_ICONWARNING) != IDYES)
+            return;
+    }
 
     ui_commit();
 
@@ -583,15 +638,36 @@ void ui_upload_show(HWND owner)
 
     char err[512] = "";
     char new_url[1024] = "";
+    char new_save_id[64] = "";
     int rc = ps_cloud_upload(g_cloud_session, g_cloud_intl, &g_cloud_meta,
                              blob, blen, summary[0] ? summary : NULL,
-                             err, sizeof(err), new_url, sizeof(new_url));
+                             err, sizeof(err), new_url, sizeof(new_url),
+                             new_save_id, sizeof(new_save_id));
     free(blob);
     SetCursor(old);
 
     if (rc == 0) {
-        if (summary[0])
+        if (summary[0]) {
             strncpy(g_cloud_meta.summary_b64, summary, sizeof(g_cloud_meta.summary_b64) - 1);
+            g_cloud_meta.summary_b64[sizeof(g_cloud_meta.summary_b64) - 1] = 0;
+        }
+        if (creating && new_save_id[0]) {
+            /* 记住新建出来的记录 id：之后再上传就走 PUT 更新这条 */
+            strncpy(g_cloud_meta.save_object_id, new_save_id,
+                    sizeof(g_cloud_meta.save_object_id) - 1);
+            g_cloud_meta.save_object_id[sizeof(g_cloud_meta.save_object_id) - 1] = 0;
+            strncpy(g_cloud_meta.save_object_ids[0], new_save_id,
+                    sizeof(g_cloud_meta.save_object_ids[0]) - 1);
+            g_cloud_meta.save_object_ids[0][sizeof(g_cloud_meta.save_object_ids[0]) - 1] = 0;
+            g_cloud_meta.n_save_ids = 1;
+            g_cloud_meta.song_count = g_app.save->rec.nrecords;
+            g_cloud_meta.key_count = g_app.save->keys.nkeys;
+            time_t tnow = time(NULL);
+            struct tm tmv;
+            gmtime_s(&tmv, &tnow);
+            strftime(g_cloud_meta.updated_at, sizeof(g_cloud_meta.updated_at),
+                     "%Y-%m-%dT%H:%M:%S.000Z", &tmv);
+        }
         g_app.dirty = 0;
 
         /* 回读校验：把云端刚写的文件拉回来比对 MD5，并解析出云端当前 RKS */
@@ -638,19 +714,23 @@ void ui_upload_show(HWND owner)
             }
         }
 
-        ui_status(verified ? L"已上传并校验通过  ·  进游戏「同步云存档」即可生效"
-                           : L"已上传，但回读校验不一致，请重试", verified ? 1 : 2);
+        ui_status(verified
+                      ? (creating ? L"已新建云端存档并校验通过  ·  进游戏「同步云存档」即可生效"
+                                  : L"已上传并校验通过  ·  进游戏「同步云存档」即可生效")
+                      : L"已上传，但回读校验不一致，请重试",
+                  verified ? 1 : 2);
 
         wchar_t m3[1100];
         if (verified)
             swprintf(m3, 1100,
-                L"上传成功，并已把云端文件拉回来比对 MD5 —— 两边完全一致。\n\n"
+                L"%s，并已把云端文件拉回来比对 MD5 —— 两边完全一致。\n\n"
                 L"云端当前内容：RKS %.4f · %d 首曲目 · %d 个 Key\n\n"
                 L"接下来：\n"
                 L"1. 完全退出游戏（任务管理器结束进程，不要只切后台）\n"
                 L"2. 重新进游戏，看到「本地 / 云端」选择时选云端\n"
                 L"3. 如果没弹窗，进设置里手动点「云存档 → 下载」\n\n"
                 L"关键：进游戏后不要先玩再同步，否则游戏会用本地覆盖云端。",
+                creating ? L"云端存档已新建" : L"上传成功",
                 cloud_rks, cloud_charts, cloud_keys);
         else
             swprintf(m3, 900,
