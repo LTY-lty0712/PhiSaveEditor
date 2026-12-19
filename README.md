@@ -156,13 +156,14 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 | 文件 | 说明 |
 | --- | --- |
 | `PhiSave-<ver>-win64.exe` | **C 版**，约 180 KB，静态链接，双击即用，不依赖任何运行库 |
-| `PhiSave-<ver>-portable.exe` | **Python 版便携包**，约 8 MB，单文件；双击开界面，带参数则按命令行子命令走 |
+| `PhiSave-<ver>-portable.exe` | **Python 版便携包**，约 8 MB，单文件；双击开独立窗口，带参数则按命令行子命令走 |
 | `phisave-<ver>-py3-none-any.whl` | 标准 wheel，`pip install` 后用 `phisave` 命令 |
 
 `SHA256SUMS.txt` 是上面三个的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
 
-> 便携包是 windowed 构建，没有独立控制台。在 cmd / PowerShell 里带参数运行时会附着到当前控制台；
-> 若在资源管理器里双击则直接开界面。
+> 便携包是 windowed 构建，没有独立控制台。在命令行里带参数运行时会附着到当前控制台；
+> 若在资源管理器里双击则直接开界面（用 Edge / Chrome 的 `--app` 模式开独立窗口，关窗即退出；
+> 找不到浏览器时退回默认浏览器）。
 
 ---
 
@@ -185,10 +186,12 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 ./start.sh
 
 # 或者手动
-python -m phisave gui
+python -m phisave gui            # 用 Edge / Chrome 的独立窗口打开（没有地址栏）
+python -m phisave gui --browser  # 强制用系统默认浏览器
 ```
 
-会自动打开 `http://127.0.0.1:xxxx/`，然后把 `game_record.dat` 拖进去即可。
+会在独立窗口里打开界面（找不到 Edge / Chrome 就退回默认浏览器），把 `game_record.dat` 拖进去即可。
+窗口关掉后本地服务也会跟着退出。
 想先看看界面长什么样，可以直接拖 `samples/demo_game_record.dat`（全部是伪造数据，不会影响任何账号）。
 
 > 服务只监听 `127.0.0.1`，局域网内其它设备访问不到。所有 POST 接口都要求页面内注入的一次性令牌，防止别的网页偷偷调用。

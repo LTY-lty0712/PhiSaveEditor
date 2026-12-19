@@ -241,7 +241,12 @@ def cmd_cloud_upload(args):
 
 def cmd_gui(args):
     from .server import serve
-    serve(args.port, not args.no_browser)
+
+    serve(
+        args.port,
+        not args.no_browser,
+        app_window=not getattr(args, "browser", False),
+    )
 
 
 def cmd_meta_status(args):
@@ -344,7 +349,12 @@ def main(argv=None):
 
     p = sub.add_parser("gui", help="启动图形界面")
     p.add_argument("--port", type=int, default=0)
-    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--no-browser", action="store_true", help="只起服务，不打开窗口")
+    p.add_argument(
+        "--browser",
+        action="store_true",
+        help="用系统默认浏览器打开（默认用 Edge / Chrome 的独立窗口）",
+    )
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("meta", help="曲库（定数表）：查看 / 更新 / 回退")

@@ -7,7 +7,7 @@
 #ifndef PSVERSION_H
 #define PSVERSION_H
 
-#define PS_VERSION   "1.14.0"
-#define PS_VERSION_W L"1.14.0"
+#define PS_VERSION   "1.15.0"
+#define PS_VERSION_W L"1.15.0"
 
 #endif /* PSVERSION_H */
