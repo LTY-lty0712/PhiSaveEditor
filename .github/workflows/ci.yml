@@ -176,8 +176,9 @@ jobs:
           retention-days: 7
 
   build-ios:
-    name: 打包 iOS (macos-15-intel / Briefcase + Xcode)
-    runs-on: macos-15-intel
+    name: 打包 iOS (macos-26-intel / Briefcase + Xcode)
+    # Briefcase 0.4.8 要求 Xcode 26，macos-15-intel 只有 Xcode 16.4，所以用 macos-26-intel
+    runs-on: macos-26-intel
 
     steps:
       - uses: actions/checkout@v4
