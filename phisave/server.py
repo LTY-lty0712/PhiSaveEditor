@@ -107,6 +107,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             if not self._check_token():
+                # 先把请求体读掉再回 403：否则客户端可能还在写 body 时连接就被关掉，
+                # Windows 上会抛 ConnectionAbortedError（WinError 10053）。
+                try:
+                    self._body()
+                except Exception:
+                    pass
                 return self._error("非法请求（缺少本地校验令牌）", 403)
             if path == "/api/open":
                 return self._api_open()
