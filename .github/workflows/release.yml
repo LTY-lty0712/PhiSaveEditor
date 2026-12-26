@@ -116,7 +116,7 @@ jobs:
           SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
           xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -derivedDataPath build/ios-dd \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO \
             build
           APP=$(find build/ios-dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           rm -rf build/ipa && mkdir -p build/ipa/Payload

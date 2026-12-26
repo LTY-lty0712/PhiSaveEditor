@@ -24,7 +24,7 @@
     界面据此隐藏「打开本地文件 / 导出 / 原始备份 / CSV 导入导出」，改成引导用
     TapTap 云存档（输入 sessionToken → 下载 → 编辑 → 上传）；`phisave gui --mobile`
     可以在桌面上预览这套移动端界面
-  - CI 新增 `build-android`（产出 debug 签名 APK）与 `build-ios`（模拟器构建 + 未签名 IPA），
+  - CI 新增 `build-android`（产出 debug 签名 APK）与 `build-ios`（模拟器构建 + ad-hoc 签名 IPA），
     Release 附件新增 `PhiSave-<ver>-android.apk` 与 `PhiSave-<ver>-ios-unsigned.ipa`
 - 图标：`tools/gen_icon.py` 用纯标准库生成 `packaging/phisave.png`（256）与
   `mobile/icon.png`（512）

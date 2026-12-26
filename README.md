@@ -159,7 +159,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 | `PhiSave-<ver>-portable.exe` | **Python 版便携包**（Windows），约 8 MB，单文件；双击开独立窗口，带参数则按命令行子命令走 |
 | `PhiSave-<ver>-linux-x86_64` | **Linux 单文件**（Python 版），`chmod +x` 后直接运行；`./PhiSave-<ver>-linux-x86_64 gui` 或双击桌面入口 |
 | `PhiSave-<ver>-android.apk` | **Android 安装包**（debug 签名，可直接安装到手机/模拟器） |
-| `PhiSave-<ver>-ios-unsigned.ipa` | **iOS 未签名包**（用 Sideloadly / AltStore / Xcode 自签后安装） |
+| `PhiSave-<ver>-ios-unsigned.ipa` | **iOS 未签名包**（ad-hoc 签名，用 Sideloadly / AltStore 重签后安装，或用 Xcode 自签） |
 | `phisave-<ver>-py3-none-any.whl` | 标准 wheel，`pip install` 后用 `phisave` 命令 |
 
 `SHA256SUMS.txt` 是上面这些的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
