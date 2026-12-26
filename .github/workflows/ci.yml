@@ -208,9 +208,24 @@ jobs:
           xcodebuild -list -project "$PROJ"
           SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
           echo "scheme: $SCHEME"
+          # Xcode 26 的真机 SDK 不再允许 ad-hoc 签名（Ad Hoc code signing is not allowed with SDK 'iOS 26.x'）。
+          # 产物本来就是未签名 IPA、由用户自己重签，所以直接关掉 Xcode 签名，
+          # 并把 Python 支持包脚本里对动态库的 codesign 也改成空操作。
+          UTILS=$(find build -path "*Python.xcframework/build/utils.sh" | head -1)
+          echo "utils: $UTILS"
+          python3 - "$UTILS" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          lines = p.read_text().splitlines()
+          hit = [i for i, l in enumerate(lines) if "/usr/bin/codesign" in l]
+          assert hit, "codesign line not found in utils.sh"
+          for i in hit:
+              lines[i] = '    echo "Skipping codesign (unsigned build)"'
+          p.write_text("\n".join(lines) + "\n")
+          PY
           xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -derivedDataPath build/ios-dd \
-            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
           APP=$(find build/ios-dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           echo "app: $APP"
