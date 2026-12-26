@@ -159,7 +159,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 | `PhiSave-<ver>-portable.exe` | **Python 版便携包**（Windows），约 8 MB，单文件；双击开独立窗口，带参数则按命令行子命令走 |
 | `PhiSave-<ver>-linux-x86_64` | **Linux 单文件**（Python 版），`chmod +x` 后直接运行；`./PhiSave-<ver>-linux-x86_64 gui` 或双击桌面入口 |
 | `PhiSave-<ver>-android.apk` | **Android 安装包**（debug 签名，可直接安装到手机/模拟器） |
-| `PhiSave-<ver>-ios-unsigned.ipa` | **iOS 未签名包**（ad-hoc 签名，用 Sideloadly / AltStore 重签后安装，或用 Xcode 自签） |
+| `PhiSave-<ver>-ios-unsigned.ipa` | **iOS 未签名包**（完全未签名，用 Sideloadly / AltStore / 爱思助手重签后安装，或用 Xcode 自签） |
 | `phisave-<ver>-py3-none-any.whl` | 标准 wheel，`pip install` 后用 `phisave` 命令 |
 
 `SHA256SUMS.txt` 是上面这些的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
@@ -235,7 +235,7 @@ Linux 上没有 Edge / Chrome 的 `--app` 窗口时直接走 `xdg-open` 打开�
 | 平台 | 怎么装 | 说明 |
 | --- | --- | --- |
 | **Android** | 下载 `PhiSave-<ver>-android.apk` 直接安装 | debug 签名，可安装到 Android 8+ 真机或模拟器 |
-| **iOS** | 下载 `PhiSave-<ver>-ios-unsigned.ipa`，用 Sideloadly / AltStore 重签安装；或用 Xcode 打开工程自签 | 需要 iOS 17+，真机安装需要自己的 Apple ID 签名 |
+| **iOS** | 下载 `PhiSave-<ver>-ios-unsigned.ipa`，用 Sideloadly / AltStore 重签安装；或用 Xcode 打开工程自签 | 完全未签名（Xcode 26 真机 SDK 不允许 ad-hoc 签名），需要 iOS 17+，真机安装需要自己的 Apple ID 签名 |
 
 自己构建（需要联网，首次会下载 Android SDK / Gradle 依赖，约十几分钟）：
 
@@ -249,12 +249,19 @@ briefcase build android
 briefcase package android -p debug-apk
 # 产物：build/phisave-mobile/android/gradle/app/build/outputs/apk/debug/app-debug.apk
 
-# iOS（需要 macOS + Xcode）
+# iOS（需要 macOS + Xcode 26）
 python tools/sync_mobile.py
 briefcase create iOS
 briefcase build iOS                  # 模拟器版，免签名
 briefcase package iOS -i "Apple Development: 你的邮箱"   # 真机 / 上架，需要开发者证书
 ```
+
+CI 里的未签名 IPA 是在 `briefcase build iOS` 之后直接 `xcodebuild -sdk iphoneos`：
+Xcode 26 的真机 SDK 不允许 ad-hoc 签名，所以用 `CODE_SIGNING_ALLOWED=NO` 关掉签名，
+并把支持包脚本 `Python.xcframework/build/utils.sh` 里对动态库的 `codesign` 改成空操作；
+打出来的 `PhiSave-unsigned.ipa` 里没有任何 `_CodeSignature`，用重签工具签名即可安装。
+CI 的 macOS 任务固定跑 `macos-15-intel`（pytest）与 `macos-26-intel`（iOS 构建，带 Xcode 26），
+避开公共仓库 arm64 runner 排不到机器的问题。
 
 配置都在 `pyproject.toml` 的 `[tool.briefcase]` 一节：包名 `io.github.lty0712.phisave-mobile`，
 Android 打开 `usesCleartextTraffic`（本地服务是 HTTP），ABI 只保留 `arm64-v8a` 与 `x86_64`，
