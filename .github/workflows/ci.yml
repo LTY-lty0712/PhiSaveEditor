@@ -24,7 +24,9 @@ jobs:
           - { os: ubuntu-22.04, python: "3.8" }
           - { os: windows-latest, python: "3.13" }
           - { os: windows-latest, python: "3.8" }
-          - { os: macos-latest, python: "3.13" }
+          # macos-latest 现在指向 arm64 机器，公共仓库的 arm64 runner 经常抢不到
+          # （报 "not acquired by Runner ... after multiple attempts"），改走 Intel 机器更稳。
+          - { os: macos-15-intel, python: "3.13" }
 
     env:
       # 终端里到处是中文，强制 UTF-8 免得 Windows 上炸编码
@@ -174,8 +176,8 @@ jobs:
           retention-days: 7
 
   build-ios:
-    name: 打包 iOS (macos / Briefcase + Xcode)
-    runs-on: macos-latest
+    name: 打包 iOS (macos-15-intel / Briefcase + Xcode)
+    runs-on: macos-15-intel
 
     steps:
       - uses: actions/checkout@v4

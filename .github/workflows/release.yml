@@ -90,7 +90,8 @@ jobs:
 
   build-ios:
     name: 打包 iOS（未签名 IPA）
-    runs-on: macos-latest
+    # arm64 的 macos-latest 在公共仓库上经常排不到机器，固定用 Intel 机器
+    runs-on: macos-15-intel
 
     steps:
       - uses: actions/checkout@v4
