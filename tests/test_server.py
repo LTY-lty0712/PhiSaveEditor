@@ -45,6 +45,41 @@ def test_config_exposes_token_and_version(http_server):
     assert status == 200
     assert data["token"] == token
     assert data["version"] == __version__
+    # 桌面端不是移动端模式
+    assert data["mobile"] is False
+
+
+def test_mobile_server_reports_mobile_flag(mobile_server):
+    base, token = mobile_server
+    data = json.loads(_get(base + "/api/config")[1])
+    assert data["token"] == token
+    assert data["mobile"] is True
+
+
+def test_create_server_marks_mobile_attribute():
+    from phisave import server
+
+    plain = server.create_server(0)
+    mob = server.create_server(0, mobile=True)
+    try:
+        assert plain.phisave_mobile is False
+        assert mob.phisave_mobile is True
+    finally:
+        plain.server_close()
+        mob.server_close()
+
+
+def test_gui_cli_accepts_mobile_flag():
+    import contextlib
+    import io
+
+    from phisave import cli
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        with pytest.raises(SystemExit):
+            cli.main(["gui", "--help"])
+    assert "--mobile" in buf.getvalue()
 
 
 def test_songs_endpoint(http_server):

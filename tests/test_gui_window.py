@@ -292,8 +292,8 @@ def test_cli_gui_defaults_to_app_window(monkeypatch):
     monkeypatch.setattr(
         server,
         "serve",
-        lambda port, open_browser=True, app_window=True: calls.append(
-            (port, open_browser, app_window)
+        lambda port, open_browser=True, app_window=True, mobile=False: calls.append(
+            (port, open_browser, app_window, mobile)
         ),
     )
 
@@ -302,10 +302,12 @@ def test_cli_gui_defaults_to_app_window(monkeypatch):
     cli.main(["gui"])
     cli.main(["gui", "--browser"])
     cli.main(["gui", "--no-browser"])
+    cli.main(["gui", "--mobile"])
     assert calls == [
-        (0, True, True),
-        (0, True, False),
-        (0, False, True),
+        (0, True, True, False),
+        (0, True, False, False),
+        (0, False, True, False),
+        (0, True, True, True),
     ]
 
 

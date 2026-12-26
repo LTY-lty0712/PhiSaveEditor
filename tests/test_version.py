@@ -38,3 +38,14 @@ def test_pyproject_reads_version_dynamically():
         text = f.read()
     assert 'dynamic = ["version"]' in text
     assert "phisave._version.__version__" in text
+
+
+def test_briefcase_version_matches():
+    """移动端打包配置 [tool.briefcase] 的 version 也要跟 _version.py 一致。"""
+    with open(PYPROJECT, encoding="utf-8") as f:
+        text = f.read()
+    section = re.search(r"^\[tool\.briefcase\]\s*$(.*?)(?=^\[|\Z)", text, re.S | re.M)
+    assert section, "pyproject.toml 里缺少 [tool.briefcase]"
+    m = re.search(r'^version\s*=\s*"([^"]+)"', section.group(1), re.M)
+    assert m, "[tool.briefcase] 里缺少 version"
+    assert m.group(1) == __version__, "跑 python tools/gen_version.py 同步"

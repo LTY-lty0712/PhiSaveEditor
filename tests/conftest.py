@@ -49,7 +49,24 @@ def http_server():
     """在随机端口起一个本地服务，返回 (base_url, token)。"""
     from phisave import server
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd = server.create_server(0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        yield base, server.TOKEN
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def mobile_server():
+    """移动端模式的服务：/api/config 应带 mobile=true。"""
+    from phisave import server
+
+    httpd = server.create_server(0, mobile=True)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"

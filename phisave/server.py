@@ -7,6 +7,7 @@ import mimetypes
 import os
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -84,7 +85,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             if path == "/api/config":
-                return self._json({"token": TOKEN, "version": __version__})
+                return self._json({
+                    "token": TOKEN,
+                    "version": __version__,
+                    # 移动端壳（Android / iOS）里 WebView 没有文件选择与下载能力，
+                    # 界面据此隐藏本地文件入口、改为引导使用云存档。
+                    "mobile": bool(getattr(self.server, "phisave_mobile", False)),
+                })
             if path == "/api/songs":
                 return self._json({"songs": meta.songs(), "chapters": meta.chapters()})
             if path == "/api/health":
@@ -274,14 +281,27 @@ class Handler(BaseHTTPRequestHandler):
         self._json(info)
 
 
-def serve(port: int = 0, open_browser: bool = True, app_window: bool = True):
+def create_server(port: int = 0, mobile: bool = False) -> ThreadingHTTPServer:
+    """创建本地服务但不启动事件循环。
+
+    桌面端由 :func:`serve` 调用；移动端（Android / iOS）在后台线程里跑
+    ``serve_forever()``，WebView 加载 ``http://127.0.0.1:<port>/``。
+    ``mobile=True`` 时 ``/api/config`` 会带上 ``mobile: true``，前端据此切换成
+    云存档优先的界面。
+    """
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd.phisave_mobile = bool(mobile)  # type: ignore[attr-defined]
+    return httpd
+
+
+def serve(port: int = 0, open_browser: bool = True, app_window: bool = True, mobile: bool = False):
     """起本地服务。
 
     ``app_window=True`` 时优先用 Edge / Chrome 的 ``--app`` 模式开一个独立窗口
     （没有地址栏和标签页，看起来就是个普通应用；关掉窗口服务也跟着退）；
     找不到浏览器或窗口没起来，再退回系统默认浏览器。
     """
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = create_server(port, mobile=mobile)
     real_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{real_port}/"
     print("\n  PhiSave 存档工坊")
@@ -322,8 +342,29 @@ def _launch_app_window(url: str, port: int, httpd, holder: dict):
 
 
 def _open(url: str):
+    """用系统默认方式打开链接。
+
+    Linux 上优先走 ``xdg-open``（无桌面环境或没装时再退回 ``webbrowser``）；
+    其它平台直接交给 ``webbrowser``。
+    """
+    try:
+        if sys.platform.startswith("linux"):
+            import shutil
+
+            opener = shutil.which("xdg-open")
+            if opener:
+                subprocess.Popen(
+                    [opener, url],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+    except Exception:
+        pass
     try:
         import webbrowser
+
         webbrowser.open(url)
     except Exception:
         pass

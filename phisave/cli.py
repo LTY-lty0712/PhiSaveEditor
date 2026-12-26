@@ -246,6 +246,7 @@ def cmd_gui(args):
         args.port,
         not args.no_browser,
         app_window=not getattr(args, "browser", False),
+        mobile=getattr(args, "mobile", False),
     )
 
 
@@ -354,6 +355,11 @@ def main(argv=None):
         "--browser",
         action="store_true",
         help="用系统默认浏览器打开（默认用 Edge / Chrome 的独立窗口）",
+    )
+    p.add_argument(
+        "--mobile",
+        action="store_true",
+        help="按移动端界面预览（隐藏本地文件入口，引导用云存档）",
     )
     p.set_defaults(func=cmd_gui)
 

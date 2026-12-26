@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PhiSave
+Name[zh_CN]=PhiSave 存档工坊
+GenericName=Phigros Save Editor
+Comment=Phigros 云存档编辑器：读取、编辑并重新打包 game_record.dat
+Exec=@EXEC@ gui
+Icon=phisave
+Terminal=false
+Categories=Game;Utility;
+Keywords=Phigros;save;editor;存档;
+StartupNotify=true

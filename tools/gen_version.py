@@ -14,6 +14,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "phisave", "_version.py")
 DST = os.path.join(ROOT, "c", "src", "psversion.h")
+PYPROJECT = os.path.join(ROOT, "pyproject.toml")
 
 TEMPLATE = """\
 /* psversion.h - 自动生成，请勿手改。
@@ -50,6 +51,42 @@ def _utf8_stdout() -> None:
             pass
 
 
+def sync_briefcase(version: str, check: bool) -> int:
+    """把 pyproject.toml 里 [tool.briefcase] 段的 version 同步成 version。"""
+    with open(PYPROJECT, encoding="utf-8", newline="") as f:
+        text = f.read()
+    lines = text.splitlines(keepends=True)
+    in_section = False
+    idx = None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_section = stripped == "[tool.briefcase]"
+            continue
+        if in_section and re.match(r'\s*version\s*=\s*"', line):
+            idx = i
+            break
+    if idx is None:
+        print("[X] pyproject.toml 里找不到 [tool.briefcase] 的 version")
+        return 1
+    m = re.search(r'version\s*=\s*"([^"]+)"', lines[idx])
+    cur = m.group(1) if m else ""
+    if cur == version:
+        print(f"[OK] pyproject.toml [tool.briefcase] 版本一致：{version}")
+        return 0
+    if check:
+        print(f"[X] pyproject.toml [tool.briefcase] version={cur}，应为 {version}")
+        print("    请运行 python tools/gen_version.py")
+        return 1
+    lines[idx] = re.sub(
+        r'version\s*=\s*"[^"]+"', f'version = "{version}"', lines[idx], count=1
+    )
+    with open(PYPROJECT, "w", encoding="utf-8", newline="") as f:
+        f.write("".join(lines))
+    print(f"[OK] 已更新 pyproject.toml [tool.briefcase] 版本为 {version}")
+    return 0
+
+
 def main(argv: list) -> int:
     _utf8_stdout()
     version = read_version()
@@ -68,12 +105,12 @@ def main(argv: list) -> int:
             print(f"    期望版本 {version}，请运行 python tools/gen_version.py")
             return 1
         print(f"[OK] 版本一致：{version}")
-        return 0
+        return sync_briefcase(version, check=True)
 
     with open(DST, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
     print(f"[OK] 已写入 {os.path.relpath(DST, ROOT)}（版本 {version}）")
-    return 0
+    return sync_briefcase(version, check=False)
 
 
 if __name__ == "__main__":

@@ -103,6 +103,125 @@ jobs:
           path: c/PhiSave.exe
           retention-days: 7
 
+  build-linux:
+    name: 打包 Linux 单文件 (ubuntu-22.04 / PyInstaller)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: 构建 Linux 单文件
+        run: |
+          python -m PyInstaller --noconfirm --clean \
+            --distpath build/linux --workpath build/pyi-linux \
+            packaging/phisave-linux.spec
+          ls -l build/linux
+
+      - name: 冒烟测试
+        run: |
+          ./build/linux/PhiSave --version
+          ./build/linux/PhiSave info samples/demo_game_record.dat
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhiSave-linux
+          path: build/linux/PhiSave
+          retention-days: 7
+
+  build-android:
+    name: 打包 Android APK (ubuntu / Briefcase + Chaquopy)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 Briefcase
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install briefcase
+
+      - name: 同步移动端源码（phisave/ → mobile/src/phisave）
+        run: python tools/sync_mobile.py
+
+      - name: 构建 Android APK（debug 签名，可直接安装）
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          java -version
+          briefcase create android
+          briefcase build android
+          briefcase package android -p debug-apk
+
+      - name: 列出 APK
+        run: find build -name "*.apk" -print
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhiSave-android-apk
+          path: build/**/*.apk
+          retention-days: 7
+
+  build-ios:
+    name: 打包 iOS (macos / Briefcase + Xcode)
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 Briefcase
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install briefcase
+
+      - name: 同步移动端源码（phisave/ → mobile/src/phisave）
+        run: python tools/sync_mobile.py
+
+      - name: 构建 iOS（模拟器版，免签名）
+        run: |
+          briefcase create iOS
+          briefcase build iOS
+
+      - name: 打包未签名 IPA（真机需自行重签）
+        run: |
+          set -euo pipefail
+          PROJ=$(find build -name "*.xcodeproj" -maxdepth 4 | head -1)
+          echo "project: $PROJ"
+          xcodebuild -list -project "$PROJ"
+          SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
+          echo "scheme: $SCHEME"
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -derivedDataPath build/ios-dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP=$(find build/ios-dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "app: $APP"
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../PhiSave-unsigned.ipa Payload)
+          ls -l build/PhiSave-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhiSave-ios-ipa
+          path: build/PhiSave-unsigned.ipa
+          retention-days: 7
+
   test-cloud-mock:
     name: 云上传分支自检 (windows / 本地 mock)
     runs-on: windows-latest

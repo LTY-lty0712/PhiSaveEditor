@@ -54,3 +54,45 @@ phisave = ["web/*.html", "web/*.js", "web/*.css", "data/*.csv", "data/*.json"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-q"
+
+# ---------------------------------------------------------------------------
+# 移动端（Android / iOS）打包：BeeWare Briefcase + Toga
+#
+#   python tools/sync_mobile.py          # 把 phisave/ 同步到 mobile/src/phisave
+#   briefcase create android            # 生成 Gradle 工程
+#   briefcase build android             # 构建 APK
+#   briefcase package android -p debug-apk
+#   briefcase create iOS / briefcase build iOS   # 需 macOS + Xcode
+#
+# 桌面端（Windows / Linux / macOS）不需要这一节，仍是纯标准库 Python。
+# version 由 tools/gen_version.py 从 phisave/_version.py 同步，不要手改。
+# ---------------------------------------------------------------------------
+[tool.briefcase]
+project_name = "phisave"
+bundle = "io.github.lty0712"
+version = "1.17.0"
+license = "MIT"
+license_files = ["LICENSE"]
+url = "https://github.com/LTY-lty0712/PhiSaveEditor"
+authors = [{ name = "LTY-lty0712" }]
+
+[tool.briefcase.app.phisave-mobile]
+formal_name = "PhiSave"
+description = "Phigros 云存档编辑器"
+sources = ["mobile/src/phisave_mobile", "mobile/src/phisave"]
+requires = ["toga>=0.5.1,<0.7"]
+icon = "mobile/icon.png"
+splash_background_color = "#8b5cf6"
+
+[tool.briefcase.app.phisave-mobile.android]
+# 本地服务跑在 http://127.0.0.1:<port>，Android 9+ 默认禁止明文 HTTP
+android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic="true"'
+# arm64 真机 + x86_64 模拟器
+android_abis = ["arm64-v8a", "x86_64"]
+# Briefcase 模板的 AppTheme 用到了 Material 的 colorOnPrimary 属性，
+# 只链接 appcompat 会报 "style attribute 'attr/colorOnPrimary' not found"
+build_gradle_dependencies = ["com.google.android.material:material:1.12.0"]
+
+[tool.briefcase.app.phisave-mobile.iOS]
+# 本地服务是 http://127.0.0.1:<port>：IP 地址不受 ATS 限制，无需额外配置。
+# 真机安装需要自己的 Apple 开发者签名，见 README「移动端」一节。

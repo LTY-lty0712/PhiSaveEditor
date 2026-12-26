@@ -5,6 +5,40 @@
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-27
+
+### 新增
+- **Linux 支持**：
+  - `start.sh` 重写：自动找 `python3` / `python`，缺 Python 时给出明确提示
+  - Release 新增 `PhiSave-<ver>-linux-x86_64`（PyInstaller 单文件，`packaging/phisave-linux.spec`）
+  - 桌面入口 `packaging/phisave.desktop` 与安装脚本 `packaging/install-linux.sh`
+    （装到 `~/.local/bin/phisave`、应用菜单与图标，不需要 root）
+  - `_open()` 在 Linux 上优先 `xdg-open`，没有桌面环境时再退回 `webbrowser`
+- **Android / iOS 支持**（BeeWare Briefcase + Toga WebView）：
+  - 新增移动端入口 `mobile/src/phisave_mobile/`：Toga 窗口里放原生 WebView，
+    加载本机 `http://127.0.0.1:<port>/` 上的编辑器；退出时停掉本地服务
+  - `pyproject.toml` 新增 `[tool.briefcase]` 配置（Android 允许回环明文 HTTP、
+    arm64-v8a + x86_64；iOS 直接可用），`tools/sync_mobile.py` 把核心包同步到
+    `mobile/src/phisave/`（生成物，已忽略）
+  - 移动端 WebView 没有文件选择与下载能力：`/api/config` 增加 `mobile` 字段，
+    界面据此隐藏「打开本地文件 / 导出 / 原始备份 / CSV 导入导出」，改成引导用
+    TapTap 云存档（输入 sessionToken → 下载 → 编辑 → 上传）；`phisave gui --mobile`
+    可以在桌面上预览这套移动端界面
+  - CI 新增 `build-android`（产出 debug 签名 APK）与 `build-ios`（模拟器构建 + 未签名 IPA），
+    Release 附件新增 `PhiSave-<ver>-android.apk` 与 `PhiSave-<ver>-ios-unsigned.ipa`
+- 图标：`tools/gen_icon.py` 用纯标准库生成 `packaging/phisave.png`（256）与
+  `mobile/icon.png`（512）
+
+### 变更
+- `phisave/server.py` 抽出 `create_server(port, mobile=False)`，`serve()` 复用它；
+  移动端在后台线程里直接 `serve_forever()`
+- `tools/gen_version.py` 现在同时同步 `pyproject.toml` 里 `[tool.briefcase]` 的 version，
+  `tests/test_version.py` 校验一致
+
+### 测试
+- 新增 4 项（`/api/config` 的 mobile 标志、`create_server` 属性、`gui --mobile`、
+  briefcase 版本一致），共 157 项
+
 ## [1.16.0] - 2026-12-20
 
 ### 修复

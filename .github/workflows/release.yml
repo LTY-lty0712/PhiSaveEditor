@@ -24,9 +24,116 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-linux:
+    name: 打包 Linux 单文件
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: 构建 Linux 单文件
+        run: |
+          python -m PyInstaller --noconfirm --clean \
+            --distpath build/linux --workpath build/pyi-linux \
+            packaging/phisave-linux.spec
+          ./build/linux/PhiSave --version
+          ls -l build/linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin
+          path: build/linux/PhiSave
+          retention-days: 7
+
+  build-android:
+    name: 打包 Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 Briefcase
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install briefcase
+
+      - name: 同步移动端源码
+        run: python tools/sync_mobile.py
+
+      - name: 构建 Android APK（debug 签名）
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          java -version
+          briefcase create android
+          briefcase build android
+          briefcase package android -p debug-apk
+          find build -name "*.apk" -print
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: build/**/*.apk
+          retention-days: 7
+
+  build-ios:
+    name: 打包 iOS（未签名 IPA）
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 Briefcase
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install briefcase
+
+      - name: 同步移动端源码
+        run: python tools/sync_mobile.py
+
+      - name: 构建并打包未签名 IPA
+        run: |
+          set -euo pipefail
+          briefcase create iOS
+          briefcase build iOS
+          PROJ=$(find build -name "*.xcodeproj" -maxdepth 4 | head -1)
+          SCHEME=$(xcodebuild -list -project "$PROJ" -json | python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -derivedDataPath build/ios-dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP=$(find build/ios-dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../PhiSave-unsigned.ipa Payload)
+          ls -l build/PhiSave-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: build/PhiSave-unsigned.ipa
+          retention-days: 7
+
   release:
     name: 打包并发布
     runs-on: windows-latest
+    needs: [build-linux, build-android, build-ios]
 
     env:
       PYTHONIOENCODING: utf-8
@@ -103,6 +210,24 @@ jobs:
             packaging/phisave-portable.spec
           ls -l build/portable
 
+      - name: 下载 Linux 单文件
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-bin
+          path: out-linux
+
+      - name: 下载 Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: out-android
+
+      - name: 下载 iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa
+          path: out-ios
+
       - name: 汇总产物并算校验和
         id: assets
         shell: bash
@@ -112,6 +237,11 @@ jobs:
           mkdir -p out
           cp c/PhiSave.exe "out/PhiSave-$VER-win64.exe"
           cp build/portable/PhiSave-Portable.exe "out/PhiSave-$VER-portable.exe"
+          cp out-linux/PhiSave "out/PhiSave-$VER-linux-x86_64"
+          chmod +x "out/PhiSave-$VER-linux-x86_64"
+          APK=$(find out-android -name "*.apk" | head -1)
+          cp "$APK" "out/PhiSave-$VER-android.apk"
+          cp out-ios/PhiSave-unsigned.ipa "out/PhiSave-$VER-ios-unsigned.ipa"
           cp dist/*.tar.gz dist/*.whl out/
           cd out
           sha256sum * > SHA256SUMS.txt

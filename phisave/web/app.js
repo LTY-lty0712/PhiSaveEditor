@@ -65,6 +65,9 @@
     diff: null,
     diffLoading: false,
     meta: null,
+    // 移动端壳（Android / iOS）的 WebView 不支持文件选择与下载，
+    // 由 /api/config 的 mobile 字段置为 true，界面改成云存档优先。
+    mobile: false,
   };
 
   /* 撤销 / 重做
@@ -323,6 +326,10 @@
 
   async function exportSave() {
     if (!state.save) return;
+    if (state.mobile) {
+      toast("移动端不支持保存到本地文件，请用「上传云端」写回 TapTap 云存档", "bad");
+      return;
+    }
     const n = checkIssues().length;
     if (n && !confirm(`当前存档有 ${n} 项不合规提示，游戏可能不识别。仍要导出吗？`)) return;
     try {
@@ -338,6 +345,10 @@
   }
 
   async function downloadOriginal() {
+    if (state.mobile) {
+      toast("移动端不支持保存到本地文件", "bad");
+      return;
+    }
     try {
       const res = await api("/api/revert", { sid: state.sid });
       download(await res.blob(), "original_" + (state.filename || "game_record.dat"));
@@ -439,7 +450,8 @@
   function renderFileCard() {
     const card = $("#filecard");
     if (!state.save) {
-      card.innerHTML = `<div class="fname" id="fname">未打开存档</div><div class="fmeta" id="fmeta"><span>拖入 game_record.dat 开始</span></div>`;
+      const tip = state.mobile ? "连接云存档开始" : "拖入 game_record.dat 开始";
+      card.innerHTML = `<div class="fname" id="fname">未打开存档</div><div class="fmeta" id="fmeta"><span>${tip}</span></div>`;
       return;
     }
     const p = state.save.gameProgress;
@@ -463,16 +475,18 @@
     if (cb) cb.textContent = state.cloud ? "☁ 云端已连接" : "☁ 连接云存档";
     const actions = $("#actions");
     if (!state.save) {
-      actions.innerHTML = `<button class="btn primary" data-act="pick">打开存档</button>`;
+      actions.innerHTML = state.mobile
+        ? `<button class="btn primary" data-act="cloud-open">☁ 连接云存档</button>`
+        : `<button class="btn primary" data-act="pick">打开存档</button>`;
       return;
     }
     actions.innerHTML = `
       ${state.dirty ? `<span class="badge warn">未导出</span>` : `<span class="badge ok">已同步</span>`}
       <button class="btn sm ghost" data-act="undo" title="撤销（Ctrl+Z）" ${undoStack.length ? "" : "disabled"}>↶ 撤销</button>
       <button class="btn sm ghost" data-act="redo" title="重做（Ctrl+Y）" ${redoStack.length ? "" : "disabled"}>↷ 重做</button>
-      <button class="btn sm" data-act="backup">原始备份</button>
+      ${state.mobile ? "" : `<button class="btn sm" data-act="backup">原始备份</button>`}
       ${state.cloud ? `<button class="btn sm" data-act="upload">上传云端</button>` : ""}
-      <button class="btn primary" data-act="export">导出存档</button>
+      ${state.mobile ? "" : `<button class="btn primary" data-act="export">导出存档</button>`}
     `;
   }
 
@@ -520,6 +534,18 @@
   };
 
   function viewEmpty() {
+    if (state.mobile) {
+      return `
+      <div class="drop" id="drop">
+        <div class="arrow">☁</div>
+        <h3>连接云存档开始</h3>
+        <p>手机上的 WebView 不支持选本地文件，请直接读取 TapTap 云存档：输入 sessionToken，下载、编辑后再上传回去。</p>
+        <div style="margin-top:22px"><button class="btn primary" data-act="cloud-open">连接云存档</button></div>
+        <div class="hint" style="margin-top:26px;max-width:560px;margin-left:auto;margin-right:26px">
+          sessionToken 只在手机本地使用，不会上传到第三方服务器。上传前会自动回读校验 MD5，校验不通过会中止。
+        </div>
+      </div>`;
+    }
     return `
       <div class="drop" id="drop">
         <div class="arrow">⇩</div>
@@ -1514,6 +1540,11 @@
 
   const handlers = {
     pick() {
+      if (state.mobile) {
+        toast("移动端请用云存档：输入 sessionToken 获取", "bad");
+        openCloudModal();
+        return;
+      }
       const inp = document.createElement("input");
       inp.type = "file";
       inp.accept = ".dat,.zip,.save,application/zip,application/octet-stream";
@@ -1688,6 +1719,7 @@
       syncSelRows();
     },
     async "csv-export"() {
+      if (state.mobile) return toast("移动端不支持保存到本地文件", "bad");
       try {
         const res = await api("/api/records/export", { sid: state.sid, save: state.save });
         download(await res.blob(), "records.csv");
@@ -1697,6 +1729,7 @@
       }
     },
     "csv-import"() {
+      if (state.mobile) return toast("移动端不支持选择本地 CSV 文件", "bad");
       const inp = document.createElement("input");
       inp.type = "file";
       inp.accept = ".csv,text/csv";
@@ -2186,6 +2219,7 @@
     try {
       const cfg = await (await fetch("/api/config")).json();
       state.token = cfg.token;
+      state.mobile = !!cfg.mobile;
       $("#verline").textContent = "v" + cfg.version;
     } catch (e) {
       toast("无法连接本地服务", "bad");

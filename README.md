@@ -151,15 +151,18 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 
 ### 不想装环境？直接下 Release
 
-[Releases](https://github.com/LTY-lty0712/PhiSaveEditor/releases) 里有三个包，按需取用：
+[Releases](https://github.com/LTY-lty0712/PhiSaveEditor/releases) 里有这些包，按平台取用：
 
 | 文件 | 说明 |
 | --- | --- |
-| `PhiSave-<ver>-win64.exe` | **C 版**，约 180 KB，静态链接，双击即用，不依赖任何运行库 |
-| `PhiSave-<ver>-portable.exe` | **Python 版便携包**，约 8 MB，单文件；双击开独立窗口，带参数则按命令行子命令走 |
+| `PhiSave-<ver>-win64.exe` | **C 版**（Windows），约 180 KB，静态链接，双击即用，不依赖任何运行库 |
+| `PhiSave-<ver>-portable.exe` | **Python 版便携包**（Windows），约 8 MB，单文件；双击开独立窗口，带参数则按命令行子命令走 |
+| `PhiSave-<ver>-linux-x86_64` | **Linux 单文件**（Python 版），`chmod +x` 后直接运行；`./PhiSave-<ver>-linux-x86_64 gui` 或双击桌面入口 |
+| `PhiSave-<ver>-android.apk` | **Android 安装包**（debug 签名，可直接安装到手机/模拟器） |
+| `PhiSave-<ver>-ios-unsigned.ipa` | **iOS 未签名包**（用 Sideloadly / AltStore / Xcode 自签后安装） |
 | `phisave-<ver>-py3-none-any.whl` | 标准 wheel，`pip install` 后用 `phisave` 命令 |
 
-`SHA256SUMS.txt` 是上面三个的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
+`SHA256SUMS.txt` 是上面这些的校验和。打 tag（`v1.8.0` 这种）会自动出包，版本号取自 tag 并与 `phisave/_version.py` 校验一致。
 
 > 便携包是 windowed 构建，没有独立控制台。在命令行里带参数运行时会附着到当前控制台；
 > 若在资源管理器里双击则直接开界面（用 Edge / Chrome 的 `--app` 模式开独立窗口，关窗即退出；
@@ -196,6 +199,71 @@ python -m phisave gui --browser  # 强制用系统默认浏览器
 想先看看界面长什么样，可以直接拖 `samples/demo_game_record.dat`（全部是伪造数据，不会影响任何账号）。
 
 > 服务只监听 `127.0.0.1`，局域网内其它设备访问不到。所有 POST 接口都要求页面内注入的一次性令牌，防止别的网页偷偷调用。
+
+### Linux
+
+三种用法，任选：
+
+```bash
+# 1. 直接用源码（需要 Python 3.8+，零依赖）
+./start.sh
+
+# 2. 单文件可执行程序（从 Release 下载）
+chmod +x PhiSave-1.17.0-linux-x86_64
+./PhiSave-1.17.0-linux-x86_64 gui
+
+# 3. 装进应用菜单和 ~/.local/bin（不需要 root）
+./packaging/install-linux.sh                    # 装指向本仓库的启动脚本
+./packaging/install-linux.sh dist/PhiSave       # 或者装单文件可执行程序
+```
+
+装完后在桌面应用菜单里搜 **PhiSave** 就能打开，也可以在终端里直接敲 `phisave`。
+Linux 上没有 Edge / Chrome 的 `--app` 窗口时直接走 `xdg-open` 打开默认浏览器；
+用 `./start.sh --no-browser` 可以只起服务（比如放到服务器上或自己配反向代理）。
+
+### 移动端（Android / iOS）
+
+移动端用 [BeeWare Toga](https://toga.beeware.org/) 做一个原生窗口，里面放系统 WebView
+（Android WebView / iOS WKWebView），加载本机 `http://127.0.0.1:<port>/` 上的同一套编辑器，
+核心解析逻辑一行没改。
+
+**手机上的 WebView 不支持选本地文件、也不支持下载保存**，所以移动端界面会自动切换成
+云存档模式：隐藏「打开本地文件 / 导出 / 原始备份 / CSV 导入导出」，只保留
+**连接云存档 → 输入 sessionToken → 下载 → 编辑 → 上传云端** 这条链路。
+（想先在电脑上看一眼这套界面：`python -m phisave gui --mobile`。）
+
+| 平台 | 怎么装 | 说明 |
+| --- | --- | --- |
+| **Android** | 下载 `PhiSave-<ver>-android.apk` 直接安装 | debug 签名，可安装到 Android 8+ 真机或模拟器 |
+| **iOS** | 下载 `PhiSave-<ver>-ios-unsigned.ipa`，用 Sideloadly / AltStore 重签安装；或用 Xcode 打开工程自签 | 需要 iOS 17+，真机安装需要自己的 Apple ID 签名 |
+
+自己构建（需要联网，首次会下载 Android SDK / Gradle 依赖，约十几分钟）：
+
+```bash
+python -m pip install briefcase toga
+
+# Android（Linux / macOS / Windows 均可）
+python tools/sync_mobile.py          # 把 phisave/ 同步到 mobile/src/phisave
+briefcase create android
+briefcase build android
+briefcase package android -p debug-apk
+# 产物：build/phisave-mobile/android/gradle/app/build/outputs/apk/debug/app-debug.apk
+
+# iOS（需要 macOS + Xcode）
+python tools/sync_mobile.py
+briefcase create iOS
+briefcase build iOS                  # 模拟器版，免签名
+briefcase package iOS -i "Apple Development: 你的邮箱"   # 真机 / 上架，需要开发者证书
+```
+
+配置都在 `pyproject.toml` 的 `[tool.briefcase]` 一节：包名 `io.github.lty0712.phisave-mobile`，
+Android 打开 `usesCleartextTraffic`（本地服务是 HTTP），ABI 只保留 `arm64-v8a` 与 `x86_64`，
+并额外链接 Material Components（Briefcase 模板的 AppTheme 用到了 `colorOnPrimary`）。
+CI 里 `.github/workflows/ci.yml` 的 `build-android` / `build-ios` 会自动构建并上传产物。
+
+> **Windows 上构建 Android**：Gradle 不允许项目路径含非 ASCII 字符。仓库放在中文目录下时，
+> 在 `build/phisave-mobile/android/gradle/gradle.properties` 末尾加一行
+> `android.overridePathCheck=true` 再执行 `briefcase build android`；或者把仓库放到纯英文路径。
 
 ### 怎么拿到 `game_record.dat`
 
