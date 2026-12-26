@@ -167,12 +167,16 @@ jobs:
           briefcase package android -p debug-apk
 
       - name: 列出 APK
-        run: find build -name "*.apk" -print
+        # briefcase package 把成品放到 dist/，构建中间产物在 build/ 下，两处都找
+        run: find build dist -name "*.apk" -print 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         with:
           name: PhiSave-android-apk
-          path: build/**/*.apk
+          path: |
+            dist/*.apk
+            build/**/*.apk
+          if-no-files-found: error
           retention-days: 7
 
   build-ios:
