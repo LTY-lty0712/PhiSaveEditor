@@ -143,7 +143,6 @@ int ps_save_diff(ps_save *base, ps_save *cur, ps_diff *out)
 
     /* ---------- gameRecord ---------- */
     int rec_changed = 0;
-    char first_change[256] = "";
     int shown = 0;
 
     int nmin = base->rec.nrecords < cur->rec.nrecords ? base->rec.nrecords : cur->rec.nrecords;
@@ -153,25 +152,69 @@ int ps_save_diff(ps_save *base, ps_save *cur, ps_diff *out)
         if (!r0->name || !r1->name || strcmp(r0->name, r1->name) != 0) continue;
 
         for (int k = 0; k < PS_NDIFF; k++) {
-            if (r0->lv[k].score != r1->lv[k].score || r0->lv[k].acc != r1->lv[k].acc) {
-                rec_changed++;
-                if (shown < 20) {
-                    char nm[128];
-                    strncpy(nm, r1->name, sizeof(nm) - 1);
-                    nm[sizeof(nm) - 1] = 0;
-                    size_t L = strlen(nm);
-                    if (L > 2 && nm[L - 2] == '.' && nm[L - 1] == '0') nm[L - 2] = 0;
+            int p0 = r0->lv[k].present, p1 = r1->lv[k].present;
+            if (!p0 && !p1) continue;
+            if (p0 == p1 && r0->lv[k].score == r1->lv[k].score && r0->lv[k].acc == r1->lv[k].acc) continue;
+            rec_changed++;
+            if (shown < 20) {
+                char nm[128];
+                strncpy(nm, r1->name, sizeof(nm) - 1);
+                nm[sizeof(nm) - 1] = 0;
+                size_t L = strlen(nm);
+                if (L > 2 && nm[L - 2] == '.' && nm[L - 1] == '0') nm[L - 2] = 0;
 
-                    ps_diff_add(out, "成绩 [%s %s]：%d / %.2f%% → %d / %.2f%%",
-                                nm, PS_DIFF_NAMES[k],
-                                r0->lv[k].score, (double)r0->lv[k].acc,
-                                r1->lv[k].score, (double)r1->lv[k].acc);
-                    shown++;
-                }
+                char oldv[64], newv[64];
+                if (p0)
+                    snprintf(oldv, sizeof(oldv), "%d / %.2f%%", r0->lv[k].score, (double)r0->lv[k].acc);
+                else
+                    strcpy(oldv, "未游玩");
+                if (p1)
+                    snprintf(newv, sizeof(newv), "%d / %.2f%%", r1->lv[k].score, (double)r1->lv[k].acc);
+                else
+                    strcpy(newv, "已清除");
+
+                ps_diff_add(out, "成绩 [%s %s]：%s → %s", nm, PS_DIFF_NAMES[k], oldv, newv);
+                shown++;
             }
         }
-        if (r0->fc != r1->fc && rec_changed == 0) rec_changed++;
-        (void)first_change;
+        if (r0->fc != r1->fc) rec_changed++;
+    }
+
+    /* 新增的记录（曲库里之前没玩过的歌）追加在末尾；删除则倒着数 */
+    if (cur->rec.nrecords > base->rec.nrecords) {
+        for (int i = nmin; i < cur->rec.nrecords; i++) {
+            rec_changed++;
+            if (shown < 20) {
+                char nm[128];
+                strncpy(nm, cur->rec.records[i].name ? cur->rec.records[i].name : "?", sizeof(nm) - 1);
+                nm[sizeof(nm) - 1] = 0;
+                size_t L = strlen(nm);
+                if (L > 2 && nm[L - 2] == '.' && nm[L - 1] == '0') nm[L - 2] = 0;
+
+                char detail[256] = "";
+                const ps_record *nr = &cur->rec.records[i];
+                for (int k = 0; k < PS_NDIFF; k++) {
+                    if (!nr->lv[k].present) continue;
+                    char part[64];
+                    snprintf(part, sizeof(part), "%s%s %d / %.2f%%", detail[0] ? " · " : "",
+                             PS_DIFF_NAMES[k], nr->lv[k].score, (double)nr->lv[k].acc);
+                    size_t dl = strlen(detail);
+                    strncat(detail, part, sizeof(detail) - dl - 1);
+                }
+                if (detail[0])
+                    ps_diff_add(out, "新增成绩记录 [%s]：%s", nm, detail);
+                else
+                    ps_diff_add(out, "新增成绩记录 [%s]", nm);
+                shown++;
+            }
+        }
+    } else if (cur->rec.nrecords < base->rec.nrecords) {
+        int removed = base->rec.nrecords - cur->rec.nrecords;
+        rec_changed += removed;
+        if (shown < 20) {
+            ps_diff_add(out, "删除了 %d 条成绩记录", removed);
+            shown++;
+        }
     }
     if (rec_changed > shown)
         ps_diff_add(out, "…… 另有 %d 条成绩改动未列出", rec_changed - shown);

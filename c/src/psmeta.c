@@ -855,6 +855,24 @@ int ps_meta_count(void)
     return g_count;
 }
 
+const ps_song *ps_meta_at(int i)
+{
+    meta_ensure();
+    if (i < 0 || i >= g_count) return NULL;
+    return &g_songs[i];
+}
+
+int ps_meta_index(const char *name)
+{
+    meta_ensure();
+    char key[256];
+    ps_meta_normalize(name, key, sizeof(key));
+    for (int i = 0; i < g_count; i++) {
+        if (strcmp(g_songs[i].id, key) == 0) return i;
+    }
+    return -1;
+}
+
 int ps_meta_from_cache(void)
 {
     return g_from_cache;

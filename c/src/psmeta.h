@@ -60,6 +60,12 @@ int ps_meta_reload(void);
 int ps_meta_count(void);
 int ps_meta_from_cache(void);
 
+/* 当前生效曲库的第 i 首（0 <= i < ps_meta_count()），越界返回 NULL */
+const ps_song *ps_meta_at(int i);
+
+/* 按 id 查当前曲库下标（会先 normalize），找不到返回 -1 */
+int ps_meta_index(const char *name);
+
 /* 当前状态，给界面显示用 */
 void ps_meta_get_status(ps_meta_status *st);
 

@@ -184,6 +184,9 @@ def _diff_records(base: SaveFile, cur: SaveFile) -> tuple[list, int]:
     changed = 0
     shown = 0
 
+    def fmt(lv) -> str:
+        return f"{int(lv.get('score', 0))} / {float(lv.get('acc', 0)):.2f}%"
+
     for r0, r1 in zip(recs0, recs1):
         if r0.get("name") != r1.get("name"):
             continue
@@ -195,19 +198,18 @@ def _diff_records(base: SaveFile, cur: SaveFile) -> tuple[list, int]:
             a, b = lv0.get(diff), lv1.get(diff)
             if a is None and b is None:
                 continue
-            a = a or {"score": 0, "acc": 0}
-            b = b or {"score": 0, "acc": 0}
-            score_same = int(a.get("score", 0)) == int(b.get("score", 0))
-            acc_same = abs(float(a.get("acc", 0)) - float(b.get("acc", 0))) <= ACC_ABS
-            if score_same and acc_same:
-                continue
+            if a is not None and b is not None:
+                score_same = int(a.get("score", 0)) == int(b.get("score", 0))
+                acc_same = abs(float(a.get("acc", 0)) - float(b.get("acc", 0))) <= ACC_ABS
+                if score_same and acc_same:
+                    continue
 
             changed += 1
             if shown < RECORD_LIMIT:
                 items.append({
                     "label": f"{song} [{diff}]",
-                    "before": f"{int(a.get('score', 0))} / {float(a.get('acc', 0)):.2f}%",
-                    "after": f"{int(b.get('score', 0))} / {float(b.get('acc', 0)):.2f}%",
+                    "before": fmt(a) if a is not None else "未游玩",
+                    "after": fmt(b) if b is not None else "已清除",
                 })
                 shown += 1
 
@@ -220,6 +222,30 @@ def _diff_records(base: SaveFile, cur: SaveFile) -> tuple[list, int]:
                     "after": _fc_text(int(r1.get("fc", 0))),
                 })
                 shown += 1
+
+    # 新增的记录（曲库里之前没玩过的歌）追加在末尾；删除则倒着数
+    if len(recs1) > len(recs0):
+        for r1 in recs1[len(recs0):]:
+            changed += 1
+            if shown < RECORD_LIMIT:
+                song = meta.normalize(str(r1.get("name") or ""))
+                lv1 = r1.get("levels") or {}
+                detail = " · ".join(
+                    f"{d} {fmt(lv1[d])}"
+                    for d in ("EZ", "HD", "IN", "AT", "Legacy") if d in lv1
+                )
+                items.append({
+                    "label": f"{song} · 新增记录",
+                    "before": "—",
+                    "after": detail or "空记录",
+                })
+                shown += 1
+    elif len(recs1) < len(recs0):
+        removed = len(recs0) - len(recs1)
+        changed += removed
+        if shown < RECORD_LIMIT:
+            items.append({"label": "成绩记录", "before": f"{removed} 条", "after": "已移除"})
+            shown += 1
 
     return items, changed
 

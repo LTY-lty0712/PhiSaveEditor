@@ -215,7 +215,9 @@ static void apply_bulk(ps_app *a, int act)
 /* 成绩记录                                                           */
 /* ------------------------------------------------------------------ */
 
-typedef struct { int rec; int diff; } chart_ref;
+/* 成绩表的一行 = 一首歌的一个难度。曲库里有、存档里还没记录的曲目也会列出
+   （rec = -1，用 lib 指向曲库下标），点「应用修改」或勾选批量修改时会自动补记录。 */
+typedef struct { int rec; int diff; int lib; } chart_ref;
 
 static chart_ref *g_charts;
 static int g_ncharts;
@@ -224,29 +226,55 @@ static HWND g_edit_score;
 static HWND g_edit_acc;
 static HWND g_chk_selall;       /* 筛选卡里的「全选」复选框 */
 static HWND g_lbl_rechint;      /* 编辑卡里的勾选状态提示 */
-static int g_sel_rec = -1;
+static int g_sel_rec = -1;      /* 选中行：存档记录下标；虚拟行时为 -1 */
 static int g_sel_diff = -1;
+static int g_sel_lib = -1;      /* 选中行是虚拟行时的曲库下标，否则 -1 */
 static int g_sort_col = 3;
 static int g_sort_desc = 1;
 static ps_save *g_sort_save;
 
-/* 勾选状态：按 (record 下标 * PS_NDIFF + 难度) 建位图，筛选/排序/重画都不丢。
-   与 Python 版 state.rec.sel 一个意思，只是 key 换成存档里的固定位置。 */
+/* 勾选状态：存档记录按 (记录下标 * PS_NDIFF + 难度)、虚拟行按
+   (曲库下标 * PS_NDIFF + 难度) 各建一张位图；筛选/排序/重画都不丢。
+   和 Python 版按曲名 key 记录勾选一个意思。 */
 static unsigned char *g_checked;
 static int g_checked_cap;
+static unsigned char *g_checked_virt;
+static int g_checked_virt_cap;
 static int g_checked_n;
 static int g_filling;           /* 重建列表期间忽略 LVN_ITEMCHANGED 的勾选回调 */
 
-static void rec_checked_reset(int nrecords)
+static void rec_checked_reset(int nrecords, int nsongs)
 {
     free(g_checked);
+    free(g_checked_virt);
     g_checked = NULL;
+    g_checked_virt = NULL;
     g_checked_cap = 0;
+    g_checked_virt_cap = 0;
     g_checked_n = 0;
     int cap = nrecords * PS_NDIFF;
-    if (cap <= 0) return;
-    g_checked = (unsigned char *)calloc((size_t)cap, 1);
-    if (g_checked) g_checked_cap = cap;
+    if (cap > 0) {
+        g_checked = (unsigned char *)calloc((size_t)cap, 1);
+        if (g_checked) g_checked_cap = cap;
+    }
+    int vcap = nsongs * PS_NDIFF;
+    if (vcap > 0) {
+        g_checked_virt = (unsigned char *)calloc((size_t)vcap, 1);
+        if (g_checked_virt) g_checked_virt_cap = vcap;
+    }
+}
+
+/* 补记录后 nrecords 会变大，位图按需扩容（新区域清零） */
+static void rec_checked_ensure(int nrecords)
+{
+    int need = nrecords * PS_NDIFF;
+    if (need <= g_checked_cap) return;
+    int cap = need + 64 * PS_NDIFF;
+    unsigned char *p = (unsigned char *)realloc(g_checked, (size_t)cap);
+    if (!p) return;
+    memset(p + g_checked_cap, 0, (size_t)(cap - g_checked_cap));
+    g_checked = p;
+    g_checked_cap = cap;
 }
 
 static int rec_is_checked(int rec, int diff)
@@ -258,6 +286,7 @@ static int rec_is_checked(int rec, int diff)
 
 static void rec_set_checked(int rec, int diff, int on)
 {
+    if (on) rec_checked_ensure(rec + 1);
     int key = rec * PS_NDIFF + diff;
     if (!g_checked || key < 0 || key >= g_checked_cap) return;
     int cur = g_checked[key] != 0;
@@ -267,9 +296,40 @@ static void rec_set_checked(int rec, int diff, int on)
     if (g_checked_n < 0) g_checked_n = 0;
 }
 
+static int virt_is_checked(int lib, int diff)
+{
+    int key = lib * PS_NDIFF + diff;
+    if (!g_checked_virt || key < 0 || key >= g_checked_virt_cap) return 0;
+    return g_checked_virt[key] != 0;
+}
+
+static void virt_set_checked(int lib, int diff, int on)
+{
+    int key = lib * PS_NDIFF + diff;
+    if (!g_checked_virt || key < 0 || key >= g_checked_virt_cap) return;
+    int cur = g_checked_virt[key] != 0;
+    if (cur == (on ? 1 : 0)) return;
+    g_checked_virt[key] = on ? 1 : 0;
+    g_checked_n += on ? 1 : -1;
+    if (g_checked_n < 0) g_checked_n = 0;
+}
+
+static int chart_is_checked(const chart_ref *c)
+{
+    return c->rec >= 0 ? rec_is_checked(c->rec, c->diff)
+                       : virt_is_checked(c->lib, c->diff);
+}
+
+static void chart_set_checked(const chart_ref *c, int on)
+{
+    if (c->rec >= 0) rec_set_checked(c->rec, c->diff, on);
+    else virt_set_checked(c->lib, c->diff, on);
+}
+
 static void rec_checked_clear(void)
 {
     if (g_checked && g_checked_cap > 0) memset(g_checked, 0, (size_t)g_checked_cap);
+    if (g_checked_virt && g_checked_virt_cap > 0) memset(g_checked_virt, 0, (size_t)g_checked_virt_cap);
     g_checked_n = 0;
 }
 
@@ -280,7 +340,7 @@ static void sync_rec_checks(void)
         int total = g_ncharts;
         int on = 0;
         for (int i = 0; i < total; i++) {
-            if (rec_is_checked(g_charts[i].rec, g_charts[i].diff)) on++;
+            if (chart_is_checked(&g_charts[i])) on++;
         }
         SendMessageW(g_chk_selall, BM_SETCHECK,
                      (total > 0 && on == total) ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -290,7 +350,7 @@ static void sync_rec_checks(void)
         if (g_checked_n > 0)
             swprintf(buf, 256, L"已勾选 %d 条 · 点「应用修改」批量生效", g_checked_n);
         else
-            swprintf(buf, 256, L"未勾选 · 只改选中行；填 1000000 自动置 FC");
+            swprintf(buf, 256, L"未勾选 · 只改选中行；未游玩的曲目会自动补记录");
         SetWindowTextW(g_lbl_rechint, buf);
     }
 }
@@ -310,17 +370,26 @@ static int lower_match(const char *hay, const char *needle)
     return 0;
 }
 
+/* 这一行对应的曲名 id：记录行用存档里的名字，虚拟行用曲库 id */
+static const char *chart_name(const ps_save *s, const chart_ref *c)
+{
+    if (c->rec >= 0 && c->rec < s->rec.nrecords) return s->rec.records[c->rec].name;
+    const ps_song *sg = c->lib >= 0 ? ps_meta_at(c->lib) : NULL;
+    return sg ? sg->id : "";
+}
+
 static float chart_sort_value(const ps_save *s, const chart_ref *c, int col)
 {
-    const ps_record *r = &s->rec.records[c->rec];
-    const ps_level *lv = &r->lv[c->diff];
+    const ps_record *r = (c->rec >= 0 && c->rec < s->rec.nrecords) ? &s->rec.records[c->rec] : NULL;
+    const ps_level *lv = r ? &r->lv[c->diff] : NULL;
+    int has = lv && lv->present;
     switch (col) {
-    case 0: return (float)c->rec;
+    case 0: return (float)(r ? c->rec : s->rec.nrecords + c->lib);
     case 1: return (float)c->diff;
-    case 2: { float k = ps_meta_constant(r->name, c->diff); return k < 0 ? -1.0f : k; }
-    case 3: return (float)lv->score;
-    case 4: return lv->acc;
-    case 5: return (float)((r->fc >> c->diff) & 1);
+    case 2: { float k = ps_meta_constant(chart_name(s, c), c->diff); return k < 0 ? -1.0f : k; }
+    case 3: return has ? (float)lv->score : -1.0f;
+    case 4: return has ? lv->acc : -1.0f;
+    case 5: return (float)((r && has && ((r->fc >> c->diff) & 1)) ? 1 : 0);
     default: return 0;
     }
 }
@@ -336,10 +405,65 @@ static int cmp_chart(const void *pa, const void *pb)
     else if (vx > vy) r = 1;
     if (g_sort_desc) r = -r;
     if (r == 0) {
-        if (x->rec != y->rec) return x->rec - y->rec;
+        int xr = x->rec >= 0 ? x->rec : 1000000 + x->lib;
+        int yr = y->rec >= 0 ? y->rec : 1000000 + y->lib;
+        if (xr != yr) return xr - yr;
         return x->diff - y->diff;
     }
     return r;
+}
+
+static int find_record_by_song(const ps_save *s, const char *song_id)
+{
+    for (int i = 0; i < s->rec.nrecords; i++) {
+        char key[256];
+        ps_meta_normalize(s->rec.records[i].name, key, sizeof(key));
+        if (strcmp(key, song_id) == 0) return i;
+    }
+    return -1;
+}
+
+/* 给曲库里有、存档里还没记录的曲目补一条记录（name = id + ".0"）。返回新下标，失败 -1。 */
+static int create_record_for_song(ps_save *s, const char *song_id)
+{
+    ps_recdata *rd = &s->rec;
+    ps_record *nr = (ps_record *)realloc(rd->records, sizeof(ps_record) * (size_t)(rd->nrecords + 1));
+    if (!nr) return -1;
+    rd->records = nr;
+    ps_record *r = &rd->records[rd->nrecords];
+    memset(r, 0, sizeof(*r));
+    size_t len = strlen(song_id) + 3;
+    r->name = (char *)malloc(len);
+    if (!r->name) return -1;
+    snprintf(r->name, len, "%s.0", song_id);
+    return rd->nrecords++;
+}
+
+/* 虚拟行 → 真实记录：已有同 id 记录就复用，否则新建。返回记录下标，失败 -1。 */
+static int ensure_record_for_song(ps_save *s, const char *song_id)
+{
+    int idx = find_record_by_song(s, song_id);
+    if (idx >= 0) return idx;
+    return create_record_for_song(s, song_id);
+}
+
+static void add_chart_row(chart_ref *arr, int *n, const ps_save *s,
+                          int rec, int diff, int lib, const ps_song *sg,
+                          const char *filt, int only)
+{
+    const ps_level *lv = (rec >= 0 && rec < s->rec.nrecords) ? &s->rec.records[rec].lv[diff] : NULL;
+    if (only && !(lv && lv->present)) return;
+    if (filt[0]) {
+        const char *id = (rec >= 0 && rec < s->rec.nrecords) ? s->rec.records[rec].name
+                                                             : (sg ? sg->id : "");
+        char hay[512];
+        snprintf(hay, sizeof(hay), "%s %s", id, sg ? sg->name : "");
+        if (!lower_match(hay, filt)) return;
+    }
+    arr[*n].rec = rec;
+    arr[*n].diff = diff;
+    arr[*n].lib = lib;
+    (*n)++;
 }
 
 static void fill_records(ps_app *a, HWND lv)
@@ -353,36 +477,57 @@ static void fill_records(ps_app *a, HWND lv)
     g_ncharts = 0;
     if (!s) { g_filling = 0; return; }
 
-    int cap = s->rec.nrecords * PS_NDIFF + 8;
+    int nsongs = ps_meta_count();
+    rec_checked_ensure(s->rec.nrecords);
+
+    int cap = (s->rec.nrecords + nsongs) * PS_NDIFF + 8;
     chart_ref *arr = (chart_ref *)malloc(sizeof(chart_ref) * (size_t)cap);
     if (!arr) { g_filling = 0; return; }
+
+    int *rec_lib = (int *)malloc(sizeof(int) * (size_t)(s->rec.nrecords ? s->rec.nrecords : 1));
+    if (!rec_lib) { free(arr); g_filling = 0; return; }
+    for (int i = 0; i < s->rec.nrecords; i++)
+        rec_lib[i] = ps_meta_index(s->rec.records[i].name);
 
     char filt[128];
     strncpy(filt, a->filter, sizeof(filt) - 1);
     filt[sizeof(filt) - 1] = 0;
 
     int n = 0;
-    for (int i = 0; i < s->rec.nrecords; i++) {
-        const ps_record *r = &s->rec.records[i];
-        if (a->rec_only) {
-            int any = 0;
-            for (int k = 0; k < PS_NDIFF; k++) if (r->lv[k].present) any = 1;
-            if (!any) continue;
+
+    /* 1) 曲库：每首歌的每个存在的难度各一行；存档里没有记录的用虚拟行 */
+    for (int li = 0; li < nsongs; li++) {
+        const ps_song *sg = ps_meta_at(li);
+        if (!sg) continue;
+        int found = 0;
+        for (int i = 0; i < s->rec.nrecords; i++) {
+            if (rec_lib[i] != li) continue;
+            found = 1;
+            const ps_record *r = &s->rec.records[i];
+            for (int k = 0; k < PS_NDIFF; k++) {
+                int in_lib = (k < 4 && sg->diff[k] >= 0.0f);
+                if (!in_lib && !r->lv[k].present) continue;
+                if (n < cap) add_chart_row(arr, &n, s, i, k, li, sg, filt, a->rec_only);
+            }
         }
-        if (filt[0]) {
-            /* 同时匹配存档里的 id 和曲库里的显示名，和 Python 版一致 */
-            const ps_song *sg = ps_meta_find(r->name);
-            char hay[512];
-            snprintf(hay, sizeof(hay), "%s %s", r->name, sg ? sg->name : "");
-            if (!lower_match(hay, filt)) continue;
-        }
-        for (int k = 0; k < PS_NDIFF; k++) {
-            if (!r->lv[k].present) continue;
-            arr[n].rec = i;
-            arr[n].diff = k;
-            n++;
+        if (!found) {
+            for (int k = 0; k < 4; k++) {
+                if (sg->diff[k] < 0.0f) continue;
+                if (n < cap) add_chart_row(arr, &n, s, -1, k, li, sg, filt, a->rec_only);
+            }
         }
     }
+
+    /* 2) 存档里有、曲库里查不到的未知记录：保留原有的已游玩难度 */
+    for (int i = 0; i < s->rec.nrecords; i++) {
+        if (rec_lib[i] >= 0) continue;
+        const ps_record *r = &s->rec.records[i];
+        for (int k = 0; k < PS_NDIFF; k++) {
+            if (!r->lv[k].present) continue;
+            if (n < cap) add_chart_row(arr, &n, s, i, k, -1, NULL, filt, a->rec_only);
+        }
+    }
+    free(rec_lib);
 
     g_sort_save = s;
     if (n > 1) qsort(arr, (size_t)n, sizeof(chart_ref), cmp_chart);
@@ -390,28 +535,38 @@ static void fill_records(ps_app *a, HWND lv)
     g_charts = arr;
     g_ncharts = n;
 
+    int played = 0;
     SendMessageW(lv, WM_SETREDRAW, FALSE, 0);
     for (int i = 0; i < n; i++) {
-        const ps_record *r = &s->rec.records[arr[i].rec];
-        const ps_level *lvl = &r->lv[arr[i].diff];
+        const ps_record *r = (arr[i].rec >= 0) ? &s->rec.records[arr[i].rec] : NULL;
+        const ps_level *lvl = r ? &r->lv[arr[i].diff] : NULL;
+        int has = lvl && lvl->present;
+        if (has) played++;
 
+        const char *sid = r ? r->name : chart_name(s, &arr[i]);
         wchar_t wname[512];
-        u8_to_w(r->name, wname, 512);
+        u8_to_w(sid, wname, 512);
         size_t L = wcslen(wname);
         if (L > 2 && wname[L - 2] == L'.' && wname[L - 1] == L'0') wname[L - 2] = 0;
 
         wchar_t wdiff[8];
         u8_to_w(PS_DIFF_NAMES[arr[i].diff], wdiff, 8);
 
-        float k = ps_meta_constant(r->name, arr[i].diff);
+        float k = ps_meta_constant(sid, arr[i].diff);
         wchar_t wconst[16];
         if (k < 0) wcscpy(wconst, L"—");
         else swprintf(wconst, 16, L"%.1f", k);
 
         wchar_t wscore[32], wacc[32], wfc[8];
-        swprintf(wscore, 32, L"%d", lvl->score);
-        swprintf(wacc, 32, L"%.2f%%", (double)lvl->acc);
-        wcscpy(wfc, ((r->fc >> arr[i].diff) & 1) ? L"FC" : L"—");
+        if (has) {
+            swprintf(wscore, 32, L"%d", lvl->score);
+            swprintf(wacc, 32, L"%.2f%%", (double)lvl->acc);
+            wcscpy(wfc, ((r->fc >> arr[i].diff) & 1) ? L"FC" : L"—");
+        } else {
+            wcscpy(wscore, L"未游玩");
+            wcscpy(wacc, L"—");
+            wcscpy(wfc, L"—");
+        }
 
         LVITEMW it;
         memset(&it, 0, sizeof(it));
@@ -419,7 +574,7 @@ static void fill_records(ps_app *a, HWND lv)
         it.iItem = i;
         it.iSubItem = 0;
         it.pszText = wname;
-        it.lParam = (LPARAM)((arr[i].rec << 8) | arr[i].diff);
+        it.lParam = (LPARAM)i;
         int row = (int)SendMessageW(lv, LVM_INSERTITEMW, 0, (LPARAM)&it);
         if (row < 0) continue;
 
@@ -430,7 +585,7 @@ static void fill_records(ps_app *a, HWND lv)
         ListView_SetItemText(lv, row, 5, wfc);
         /* 行首复选框（LVS_EX_CHECKBOXES）：1 = 未勾，2 = 已勾 */
         ListView_SetItemState(lv, row,
-            INDEXTOSTATEIMAGEMASK(rec_is_checked(arr[i].rec, arr[i].diff) ? 2 : 1),
+            INDEXTOSTATEIMAGEMASK(chart_is_checked(&arr[i]) ? 2 : 1),
             LVIS_STATEIMAGEMASK);
     }
     SendMessageW(lv, WM_SETREDRAW, TRUE, 0);
@@ -438,21 +593,29 @@ static void fill_records(ps_app *a, HWND lv)
     g_filling = 0;
     sync_rec_checks();
 
-    wchar_t st[128];
-    swprintf(st, 128, L"共 %d 条谱面成绩", n);
+    wchar_t st[160];
+    swprintf(st, 160, L"共 %d 条谱面 · 已游玩 %d 条（曲库 %d 首）", n, played, nsongs);
     ui_status(st, 0);
 }
 
 static void load_selection_into_editors(void)
 {
-    if (g_sel_rec < 0 || !g_app.save) return;
-    const ps_record *r = &g_app.save->rec.records[g_sel_rec];
-    const ps_level *lv = &r->lv[g_sel_diff];
-    wchar_t buf[64];
-    swprintf(buf, 64, L"%d", lv->score);
-    SetWindowTextW(g_edit_score, buf);
-    swprintf(buf, 64, L"%.4f", (double)lv->acc);
-    SetWindowTextW(g_edit_acc, buf);
+    if (!g_app.save) return;
+    const ps_level *lv = NULL;
+    if (g_sel_rec >= 0 && g_sel_rec < g_app.save->rec.nrecords &&
+        g_sel_diff >= 0 && g_sel_diff < PS_NDIFF)
+        lv = &g_app.save->rec.records[g_sel_rec].lv[g_sel_diff];
+    if (lv && lv->present) {
+        wchar_t buf[64];
+        swprintf(buf, 64, L"%d", lv->score);
+        SetWindowTextW(g_edit_score, buf);
+        swprintf(buf, 64, L"%.4f", (double)lv->acc);
+        SetWindowTextW(g_edit_acc, buf);
+    } else {
+        /* 未游玩（虚拟行，或已有记录但该难度还没成绩）：留空，等用户填 */
+        SetWindowTextW(g_edit_score, L"");
+        SetWindowTextW(g_edit_acc, L"");
+    }
 }
 
 /* 写入一条成绩并做一致性校正：游戏会校验「分数 / ACC / FC 标记」三者自洽，
@@ -481,7 +644,7 @@ void view_records_build(ps_app *a)
     if (!s) return;
 
     /* 进页面时清空勾选（换了存档或重建页面都不该沿用旧的勾选） */
-    rec_checked_reset(s->rec.nrecords);
+    rec_checked_reset(s->rec.nrecords, ps_meta_count());
     g_chk_selall = NULL;
     g_lbl_rechint = NULL;
 
@@ -580,6 +743,7 @@ void view_records_build(ps_app *a)
 
     g_sel_rec = -1;
     g_sel_diff = -1;
+    g_sel_lib = -1;
     SetWindowTextW(g_edit_score, L"");
     SetWindowTextW(g_edit_acc, L"");
     sync_rec_checks();
@@ -993,28 +1157,77 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
             }
 
             /* 目标：勾选了行就批量改所有勾选项；一条都没勾时只改列表里选中的那一行 */
-            ps_recdata *rd = &a->save->rec;
+            ps_save *s = a->save;
+            ps_recdata *rd = &s->rec;
             int targets = 0, phi_cnt = 0;
 
             if (g_checked_n > 0) {
+                /* 勾选的存档记录（含已有记录但该难度还没成绩的） */
                 for (int i = 0; i < rd->nrecords; i++) {
                     for (int d = 0; d < PS_NDIFF; d++) {
-                        if (!rd->records[i].lv[d].present) continue;
                         if (!rec_is_checked(i, d)) continue;
-                        apply_record_score(&rd->records[i], d, score, acc);
+                        ps_record *r = &rd->records[i];
+                        r->lv[d].present = 1;
+                        r->unlock |= (1 << d);
+                        apply_record_score(r, d, score, acc);
                         targets++;
-                        if (rd->records[i].lv[d].score == 1000000) phi_cnt++;
+                        if (r->lv[d].score == 1000000) phi_cnt++;
+                    }
+                }
+                /* 勾选的虚拟行（曲库里有、存档里还没记录的曲目）→ 自动补记录 */
+                int nsongs = ps_meta_count();
+                for (int li = 0; li < nsongs; li++) {
+                    const ps_song *sg = ps_meta_at(li);
+                    if (!sg) continue;
+                    for (int d = 0; d < 4; d++) {
+                        if (!virt_is_checked(li, d)) continue;
+                        if (sg->diff[d] < 0.0f) continue;
+                        int idx = ensure_record_for_song(s, sg->id);
+                        if (idx < 0) continue;
+                        ps_record *r = &rd->records[idx];
+                        r->lv[d].present = 1;
+                        r->unlock |= (1 << d);
+                        apply_record_score(r, d, score, acc);
+                        targets++;
+                        if (r->lv[d].score == 1000000) phi_cnt++;
+                        /* 勾选状态迁移到新记录上，重画后这一行仍保持勾选 */
+                        virt_set_checked(li, d, 0);
+                        rec_set_checked(idx, d, 1);
                     }
                 }
             } else {
-                if (g_sel_rec < 0 || g_sel_rec >= rd->nrecords ||
-                    g_sel_diff < 0 || g_sel_diff >= PS_NDIFF) {
+                if (g_sel_diff < 0 || g_sel_diff >= PS_NDIFF ||
+                    (g_sel_rec < 0 && g_sel_lib < 0)) {
                     ui_status(L"先勾选要批量修改的曲目，或在列表里选中一行", 2);
                     return;
                 }
-                apply_record_score(&rd->records[g_sel_rec], g_sel_diff, score, acc);
+                ps_record *r = NULL;
+                if (g_sel_rec >= 0 && g_sel_rec < rd->nrecords) {
+                    r = &rd->records[g_sel_rec];
+                } else {
+                    const ps_song *sg = ps_meta_at(g_sel_lib);
+                    if (!sg) {
+                        ui_status(L"曲目已失效，请重新选择", 2);
+                        return;
+                    }
+                    int idx = ensure_record_for_song(s, sg->id);
+                    if (idx < 0) {
+                        ui_status(L"内存不足，无法新增记录", 2);
+                        return;
+                    }
+                    r = &rd->records[idx];
+                    if (virt_is_checked(g_sel_lib, g_sel_diff)) {
+                        virt_set_checked(g_sel_lib, g_sel_diff, 0);
+                        rec_set_checked(idx, g_sel_diff, 1);
+                    }
+                    g_sel_rec = idx;
+                    g_sel_lib = -1;
+                }
+                r->lv[g_sel_diff].present = 1;
+                r->unlock |= (1 << g_sel_diff);
+                apply_record_score(r, g_sel_diff, score, acc);
                 targets = 1;
-                if (rd->records[g_sel_rec].lv[g_sel_diff].score == 1000000) phi_cnt = 1;
+                if (r->lv[g_sel_diff].score == 1000000) phi_cnt = 1;
             }
 
             ui_mark_dirty();
@@ -1062,7 +1275,7 @@ void view_on_command(ps_app *a, int id, int code, HWND ctrl)
         int on = h && (SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED);
         g_filling = 1;
         for (int i = 0; i < g_ncharts; i++) {
-            rec_set_checked(g_charts[i].rec, g_charts[i].diff, on);
+            chart_set_checked(&g_charts[i], on);
             if (g_lv)
                 ListView_SetItemState(g_lv, i,
                     INDEXTOSTATEIMAGEMASK(on ? 2 : 1), LVIS_STATEIMAGEMASK);
@@ -1102,22 +1315,23 @@ void view_on_notify(ps_app *a, NMHDR *hdr)
 
     if (hdr->idFrom == ID_LIST_RECORDS && hdr->code == LVN_ITEMCHANGED) {
         NMLISTVIEW *nm = (NMLISTVIEW *)hdr;
+        int row = nm->iItem;
+        if (row < 0 || row >= g_ncharts || !g_charts) return;
+        chart_ref *c = &g_charts[row];
         /* 行首复选框的勾选变化：LVIS_STATEIMAGEMASK 里 1=未勾 2=已勾 */
-        if (!g_filling && (nm->uChanged & LVIF_STATE) && nm->lParam) {
+        if (!g_filling && (nm->uChanged & LVIF_STATE)) {
             UINT oldimg = (nm->uOldState & LVIS_STATEIMAGEMASK) >> 12;
             UINT newimg = (nm->uNewState & LVIS_STATEIMAGEMASK) >> 12;
             if (oldimg != newimg && (oldimg || newimg)) {
-                int rec = (int)(nm->lParam >> 8);
-                int diff = (int)(nm->lParam & 0xFF);
-                rec_set_checked(rec, diff, newimg == 2);
+                chart_set_checked(c, newimg == 2);
                 sync_rec_checks();
             }
         }
-        if (nm->uNewState & LVIS_SELECTED) {
-            g_sel_rec = (int)(nm->lParam >> 8);
-            g_sel_diff = (int)(nm->lParam & 0xFF);
-            if (g_sel_rec >= 0 && g_sel_rec < a->save->rec.nrecords)
-                load_selection_into_editors();
+        if ((nm->uNewState & LVIS_SELECTED) && a->save) {
+            g_sel_rec = c->rec;
+            g_sel_diff = c->diff;
+            g_sel_lib = c->rec >= 0 ? -1 : c->lib;
+            load_selection_into_editors();
         }
         return;
     }

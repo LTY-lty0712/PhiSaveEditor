@@ -108,3 +108,48 @@ def test_total_matches_items(fresh_save):
     result = diff_saves(base, fresh_save)
     assert result["total"] == sum(len(g["items"]) for g in result["groups"])
     assert result["total"] >= 2
+
+
+def test_new_record_reported(fresh_save):
+    base = SaveFile.from_bytes(fresh_save.to_bytes())
+    fresh_save.records["records"].append({
+        "name": "NewSong.Test.0", "unlock": 1, "fc": 0,
+        "levels": {"EZ": {"score": 888888, "acc": 88.8}}, "_extra": "",
+    })
+    result = diff_saves(base, fresh_save)
+    group = next(g for g in result["groups"] if g["id"] == "records")
+    item = next(i for i in group["items"] if "新增记录" in i["label"])
+    assert "NewSong.Test" in item["label"]
+    assert "888888" in item["after"]
+
+
+def test_level_added_and_removed_reported(fresh_save):
+    base = SaveFile.from_bytes(fresh_save.to_bytes())
+    rec = next((r for r in fresh_save.records["records"]
+                if "EZ" not in (r.get("levels") or {})), None)
+    if rec is None:
+        return
+    rec.setdefault("levels", {})["EZ"] = {"score": 777777, "acc": 77.7}
+    removed = False
+    for rec2 in fresh_save.records["records"]:
+        if rec2 is rec:
+            continue
+        for d in list((rec2.get("levels") or {}).keys()):
+            if d != "EZ":
+                del rec2["levels"][d]
+                removed = True
+                break
+        if removed:
+            break
+    result = diff_saves(base, fresh_save)
+    group = next(g for g in result["groups"] if g["id"] == "records")
+    assert any("777777" in i["after"] and i["before"] == "未游玩" for i in group["items"])
+    assert any(i["after"] == "已清除" for i in group["items"])
+
+
+def test_removed_record_reported(fresh_save):
+    base = SaveFile.from_bytes(fresh_save.to_bytes())
+    fresh_save.records["records"].pop()
+    result = diff_saves(base, fresh_save)
+    group = next(g for g in result["groups"] if g["id"] == "records")
+    assert any(i["after"] == "已移除" for i in group["items"])
