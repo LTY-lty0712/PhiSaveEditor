@@ -134,12 +134,64 @@
     const s = songInfo(id);
     return s ? s[diff] ?? null : null;
   };
+
+  /* 成绩页的每一行代表“一首歌”，而不只是存档里已有的记录：
+     曲库里的歌即使存档里还没成绩也会列出来（标成未游玩，可点「添加」），
+     存档里有、曲库里查不到的未知曲目也保留。行用曲名归一化后的 key 标识，
+     这样新添加的记录不会让勾选状态丢失。 */
+  const recKeyOf = (name) => "n:" + norm(name);
+
+  function allRows() {
+    const recs = state.save.gameRecord.records;
+    const recByName = new Map();
+    recs.forEach((r, i) => {
+      const k = recKeyOf(r.name);
+      if (!recByName.has(k)) recByName.set(k, []);
+      recByName.get(k).push({ r, i });
+    });
+    const rows = [];
+    for (const s of state.songs) {
+      const k = recKeyOf(s.id);
+      const hits = recByName.get(k) || [];
+      if (!hits.length) {
+        rows.push({ key: k, r: null, i: -1, name: s.id });
+        continue;
+      }
+      hits.forEach((h, n) => rows.push({ key: n ? `${k}#${h.i}` : k, r: h.r, i: h.i, name: h.r.name }));
+    }
+    recs.forEach((r, i) => {
+      const k = recKeyOf(r.name);
+      const first = recByName.get(k)[0].i;
+      if (first === i && !songInfo(r.name)) rows.push({ key: k, r, i, name: r.name });
+      else if (first !== i) rows.push({ key: `${k}#${i}`, r, i, name: r.name });
+    });
+    return rows;
+  }
+
+  function findRow(key) {
+    return allRows().find((row) => row.key === key) || null;
+  }
+
+  /** 给还没有记录的曲目补一条记录（只改内存里的存档结构，导出时才写回）。 */
+  function ensureRecord(row) {
+    if (row.r) {
+      row.r.levels = row.r.levels || {};
+      return row.r;
+    }
+    const rec = { name: row.name + ".0", unlock: 0, fc: 0, levels: {}, _extra: "" };
+    const recs = state.save.gameRecord.records;
+    recs.push(rec);
+    row.r = rec;
+    row.i = recs.length - 1;
+    return rec;
+  }
+
   // 当前难度是否存在：曲库里有该难度定数，或者存档里已经有这条成绩；
   // 曲库里查不到的未知曲目（比如新歌）保留，避免被筛没。
-  const hasDiff = (r, diff) => {
-    const s = songInfo(r.name);
+  const rowHasDiff = (row, diff) => {
+    const s = songInfo(row.name);
     if (!s) return true;
-    return s[diff] != null || !!r.levels?.[diff];
+    return s[diff] != null || !!row.r?.levels?.[diff];
   };
 
   function getPath(obj, path) {
@@ -1057,33 +1109,38 @@
   /* 视图：成绩                                                          */
   /* ------------------------------------------------------------------ */
 
-  function viewRecords() {
-    const recs = state.save.gameRecord.records;
+  function filteredRows() {
     const diff = state.rec.diff;
     const q = state.rec.q.trim().toLowerCase();
-
-    let rows = recs.map((r, i) => ({ r, i }));
-    rows = rows.filter(({ r }) => {
+    const rows = allRows().filter((row) => {
       if (q) {
-        const hay = (r.name + " " + songName(r.name)).toLowerCase();
+        const hay = (row.name + " " + songName(row.name)).toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (!hasDiff(r, diff)) return false;
-      if (state.rec.only && !r.levels?.[diff]) return false;
+      if (!rowHasDiff(row, diff)) return false;
+      if (state.rec.only && !row.r?.levels?.[diff]) return false;
       return true;
     });
     if (state.rec.sort === "rks") {
-      rows.sort((a, b) => songRks(b.r.levels?.[diff]?.acc ?? 0, songConst(b.r.name, diff)) - songRks(a.r.levels?.[diff]?.acc ?? 0, songConst(a.r.name, diff)));
+      const val = (row) => songRks(row.r?.levels?.[diff]?.acc ?? 0, songConst(row.name, diff));
+      rows.sort((a, b) => val(b) - val(a));
     } else if (state.rec.sort === "score") {
-      rows.sort((a, b) => (b.r.levels?.[diff]?.score ?? -1) - (a.r.levels?.[diff]?.score ?? -1));
+      rows.sort((a, b) => (b.r?.levels?.[diff]?.score ?? -1) - (a.r?.levels?.[diff]?.score ?? -1));
     } else if (state.rec.sort === "name") {
-      rows.sort((a, b) => songName(a.r.name).localeCompare(songName(b.r.name), "zh-CN"));
+      rows.sort((a, b) => songName(a.name).localeCompare(songName(b.name), "zh-CN"));
     }
+    return rows;
+  }
+
+  function viewRecords() {
+    const recs = state.save.gameRecord.records;
+    const diff = state.rec.diff;
+    const rows = filteredRows();
 
     const total = recs.filter((r) => r.levels?.[diff]).length;
     const sel = state.rec.sel;
     const nSel = sel.size;
-    const visibleSel = rows.filter(({ i }) => sel.has(i)).length;
+    const visibleSel = rows.filter(({ key }) => sel.has(key)).length;
     const allSel = rows.length > 0 && visibleSel === rows.length;
     const someSel = visibleSel > 0 && !allSel;
 
@@ -1098,7 +1155,7 @@
           <option value="score" ${state.rec.sort === "score" ? "selected" : ""}>按分数</option>
           <option value="name" ${state.rec.sort === "name" ? "selected" : ""}>按曲名</option>
         </select>
-        <label class="row small muted" style="gap:6px;cursor:pointer">
+        <label class="row small muted" style="gap:6px;cursor:pointer" title="只列出存档里已有当前难度成绩的曲目；不勾则连同曲库中未游玩的曲目一起列出">
           <input type="checkbox" id="reconly" ${state.rec.only ? "checked" : ""} data-act="reconly" /> 仅显示已游玩
         </label>
         <div style="flex:1"></div>
@@ -1136,19 +1193,22 @@
           <th style="width:76px">FC</th><th style="width:96px">单曲 RKS</th><th style="width:76px"></th>
         </tr></thead>
         <tbody>
-        ${rows.length ? rows.map(({ r, i }) => {
-          const lv = r.levels?.[diff];
-          const c = songConst(r.name, diff);
+        ${rows.length ? rows.map((row) => {
+          const r = row.r;
+          const lv = r?.levels?.[diff];
+          const c = songConst(row.name, diff);
           const fcOn = lv ? ((r.fc >> DIFFS.indexOf(diff)) & 1) === 1 : false;
-          return `<tr class="${sel.has(i) ? "row-sel" : ""}">
-            <td class="selcol"><input type="checkbox" class="sel-box" data-sel="${i}" ${sel.has(i) ? "checked" : ""} /></td>
-            <td><div class="sname">${esc(songName(r.name))}</div><div class="sid">${esc(r.name)}</div></td>
+          const key = esc(row.key);
+          const on = sel.has(row.key);
+          return `<tr class="${on ? "row-sel" : ""}">
+            <td class="selcol"><input type="checkbox" class="sel-box" data-sel="${key}" ${on ? "checked" : ""} /></td>
+            <td><div class="sname">${esc(songName(row.name))}</div><div class="sid">${esc(r ? r.name : row.name)}</div></td>
             <td class="mono muted">${c != null ? c.toFixed(1) : "—"}</td>
-            <td>${lv ? `<input class="mini-input mono" type="number" min="0" max="1000000" value="${lv.score}" data-rec="${i}" data-diff="${diff}" data-field="score" data-kind="int" />` : `<span class="muted small">未游玩</span>`}</td>
-            <td>${lv ? `<input class="mini-input mono" type="number" min="0" max="100" step="0.0001" value="${(+lv.acc).toFixed(4)}" data-rec="${i}" data-diff="${diff}" data-field="acc" data-kind="float" />` : ""}</td>
-            <td>${lv ? `<label class="switch"><input type="checkbox" ${fcOn ? "checked" : ""} data-rec="${i}" data-diff="${diff}" data-field="fc" data-kind="bool" /><i></i></label>` : ""}</td>
+            <td>${lv ? `<input class="mini-input mono" type="number" min="0" max="1000000" value="${lv.score}" data-rec="${row.i}" data-diff="${diff}" data-field="score" data-kind="int" />` : `<span class="muted small">未游玩</span>`}</td>
+            <td>${lv ? `<input class="mini-input mono" type="number" min="0" max="100" step="0.0001" value="${(+lv.acc).toFixed(4)}" data-rec="${row.i}" data-diff="${diff}" data-field="acc" data-kind="float" />` : ""}</td>
+            <td>${lv ? `<label class="switch"><input type="checkbox" ${fcOn ? "checked" : ""} data-rec="${row.i}" data-diff="${diff}" data-field="fc" data-kind="bool" /><i></i></label>` : ""}</td>
             <td class="mono muted">${lv ? songRks(lv.acc, c).toFixed(2) : "—"}</td>
-            <td>${lv ? `<button class="btn sm ghost" data-act="rec-clear" data-arg="${i}:${diff}">清除</button>` : `<button class="btn sm ghost" data-act="rec-add" data-arg="${i}:${diff}">添加</button>`}</td>
+            <td>${lv ? `<button class="btn sm ghost" data-act="rec-clear" data-key="${key}" data-diff="${diff}">清除</button>` : `<button class="btn sm ghost" data-act="rec-add" data-key="${key}" data-diff="${diff}">添加</button>`}</td>
           </tr>`;
         }).join("") : `<tr><td colspan="8" class="muted small" style="text-align:center;padding:26px">当前难度下没有符合条件的曲目</td></tr>`}
         </tbody>
@@ -1666,28 +1726,33 @@
     recq() {},
     recsort() {},
     reconly() {},
-    "rec-clear"(el, arg) {
-      const [i, d] = arg.split(":");
-      const r = state.save.gameRecord.records[Number(i)];
+    "rec-clear"(el) {
+      const row = findRow(el.dataset.key);
+      const d = el.dataset.diff;
+      if (!row?.r?.levels?.[d]) return;
+      const r = row.r;
       delete r.levels[d];
       r.unlock &= ~(1 << DIFFS.indexOf(d));
       r.fc &= ~(1 << DIFFS.indexOf(d));
       touch(); render(false);
     },
-    "rec-add"(el, arg) {
-      const [i, d] = arg.split(":");
-      const r = state.save.gameRecord.records[Number(i)];
+    "rec-add"(el) {
+      const row = findRow(el.dataset.key);
+      if (!row) return;
+      const d = el.dataset.diff;
+      const r = ensureRecord(row);
       r.levels[d] = { score: 0, acc: 0 };
       r.unlock |= 1 << DIFFS.indexOf(d);
       touch(); render(false);
     },
     bulk() {
-      const rows = targetRecords();
+      const rows = targetRows();
       if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
       const s = $("#bs").value, a = $("#ba").value;
       if (s === "" && a === "") return toast("请先填写分数或 ACC");
-      for (const { r } of rows) {
+      for (const row of rows) {
         const d = state.rec.diff;
+        const r = ensureRecord(row);
         if (!r.levels[d]) { r.levels[d] = { score: 0, acc: 0 }; r.unlock |= 1 << DIFFS.indexOf(d); }
         if (s !== "") r.levels[d].score = clamp(Number(s), 0, 1000000);
         if (a !== "") r.levels[d].acc = clamp(Number(a), 0, 100);
@@ -1695,10 +1760,11 @@
       touch(); render(false); toast(`已修改${targetLabel(rows.length)}`, "ok");
     },
     "bulk-phi"() {
-      const rows = targetRecords();
+      const rows = targetRows();
       if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
-      for (const { r } of rows) {
+      for (const row of rows) {
         const d = state.rec.diff;
+        const r = ensureRecord(row);
         r.levels[d] = { score: 1000000, acc: 100 };
         r.unlock |= 1 << DIFFS.indexOf(d);
         r.fc |= 1 << DIFFS.indexOf(d);
@@ -1706,10 +1772,12 @@
       touch(); render(false); toast(`已把${targetLabel(rows.length)}设为 Φ`, "ok");
     },
     "bulk-clear"() {
-      const rows = targetRecords();
+      const rows = targetRows();
       if (!rows.length) return toast(state.rec.sel.size ? "没有勾选任何曲目" : "筛选结果为空");
       if (!confirm(`清除${targetLabel(rows.length)}的 ${state.rec.diff} 成绩？`)) return;
-      for (const { r } of rows) {
+      for (const row of rows) {
+        const r = row.r;
+        if (!r?.levels?.[state.rec.diff]) continue;
         const d = state.rec.diff;
         delete r.levels[d];
         r.unlock &= ~(1 << DIFFS.indexOf(d));
@@ -1718,7 +1786,7 @@
       touch(); render(false);
     },
     "sel-all"() {
-      for (const { i } of currentFilteredRecords()) state.rec.sel.add(i);
+      for (const { key } of filteredRows()) state.rec.sel.add(key);
       syncSelRows();
       toast(`已勾选 ${state.rec.sel.size} 条`, "ok");
     },
@@ -1909,32 +1977,21 @@
   }
 
   function currentFilteredRecords() {
-    const q = state.rec.q.trim().toLowerCase();
-    const diff = state.rec.diff;
-    return state.save.gameRecord.records.map((r, i) => ({ r, i })).filter(({ r }) => {
-      if (q && !((r.name + " " + songName(r.name)).toLowerCase().includes(q))) return false;
-      if (!hasDiff(r, diff)) return false;
-      if (state.rec.only && !r.levels?.[diff]) return false;
-      return true;
-    });
+    return filteredRows();
   }
 
   /** 勾选了的曲目（不受筛选影响，勾了就一定算）。 */
-  function selectedRecords() {
-    const recs = state.save.gameRecord.records;
-    return [...state.rec.sel]
-      .filter((i) => i >= 0 && i < recs.length)
-      .sort((a, b) => a - b)
-      .map((i) => ({ r: recs[i], i }));
+  function selectedRows() {
+    return allRows().filter((row) => state.rec.sel.has(row.key));
   }
 
   /** 批量操作的目标：有勾选就只动勾选的（同样只保留当前难度存在的曲目），没勾选才退回筛选结果。 */
-  function targetRecords() {
+  function targetRows() {
     const diff = state.rec.diff;
     if (state.rec.sel.size) {
-      return selectedRecords().filter(({ r }) => hasDiff(r, diff));
+      return selectedRows().filter((row) => rowHasDiff(row, diff));
     }
-    return currentFilteredRecords();
+    return filteredRows();
   }
 
   function targetLabel(n) {
@@ -1944,8 +2001,8 @@
   /** 勾选状态变化后原地刷新表头与行高亮，不整表重绘（否则会丢输入焦点）。 */
   function syncSelRows() {
     for (const box of document.querySelectorAll("#view [data-sel]")) {
-      const i = Number(box.dataset.sel);
-      box.checked = state.rec.sel.has(i);
+      const key = box.dataset.sel;
+      box.checked = state.rec.sel.has(key);
       const tr = box.closest("tr");
       if (tr) tr.classList.toggle("row-sel", box.checked);
     }
@@ -1953,8 +2010,8 @@
   }
 
   function syncSelHead() {
-    const visible = currentFilteredRecords().map(({ i }) => i);
-    const nVis = visible.filter((i) => state.rec.sel.has(i)).length;
+    const visible = currentFilteredRecords().map(({ key }) => key);
+    const nVis = visible.filter((key) => state.rec.sel.has(key)).length;
     const n = state.rec.sel.size;
 
     const head = document.querySelector("#view [data-sel-all]");
@@ -1985,19 +2042,19 @@
 
     // 成绩表勾选：只改内存集合，原地刷新，不重绘整表
     if (el.dataset.selAll !== undefined) {
-      const visible = currentFilteredRecords().map(({ i }) => i);
-      const allOn = visible.length > 0 && visible.every((i) => state.rec.sel.has(i));
-      for (const i of visible) {
-        if (allOn) state.rec.sel.delete(i);
-        else state.rec.sel.add(i);
+      const visible = currentFilteredRecords().map(({ key }) => key);
+      const allOn = visible.length > 0 && visible.every((key) => state.rec.sel.has(key));
+      for (const key of visible) {
+        if (allOn) state.rec.sel.delete(key);
+        else state.rec.sel.add(key);
       }
       syncSelRows();
       return;
     }
     if (el.dataset.sel !== undefined) {
-      const i = Number(el.dataset.sel);
-      if (el.checked) state.rec.sel.add(i);
-      else state.rec.sel.delete(i);
+      const key = el.dataset.sel;
+      if (el.checked) state.rec.sel.add(key);
+      else state.rec.sel.delete(key);
       el.closest("tr")?.classList.toggle("row-sel", el.checked);
       syncSelHead();
       return;
