@@ -134,6 +134,13 @@
     const s = songInfo(id);
     return s ? s[diff] ?? null : null;
   };
+  // 当前难度是否存在：曲库里有该难度定数，或者存档里已经有这条成绩；
+  // 曲库里查不到的未知曲目（比如新歌）保留，避免被筛没。
+  const hasDiff = (r, diff) => {
+    const s = songInfo(r.name);
+    if (!s) return true;
+    return s[diff] != null || !!r.levels?.[diff];
+  };
 
   function getPath(obj, path) {
     return path.split(".").reduce((o, k) => (o == null ? o : o[k]), obj);
@@ -1061,6 +1068,7 @@
         const hay = (r.name + " " + songName(r.name)).toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      if (!hasDiff(r, diff)) return false;
       if (state.rec.only && !r.levels?.[diff]) return false;
       return true;
     });
@@ -1128,7 +1136,7 @@
           <th style="width:76px">FC</th><th style="width:96px">单曲 RKS</th><th style="width:76px"></th>
         </tr></thead>
         <tbody>
-        ${rows.map(({ r, i }) => {
+        ${rows.length ? rows.map(({ r, i }) => {
           const lv = r.levels?.[diff];
           const c = songConst(r.name, diff);
           const fcOn = lv ? ((r.fc >> DIFFS.indexOf(diff)) & 1) === 1 : false;
@@ -1142,7 +1150,7 @@
             <td class="mono muted">${lv ? songRks(lv.acc, c).toFixed(2) : "—"}</td>
             <td>${lv ? `<button class="btn sm ghost" data-act="rec-clear" data-arg="${i}:${diff}">清除</button>` : `<button class="btn sm ghost" data-act="rec-add" data-arg="${i}:${diff}">添加</button>`}</td>
           </tr>`;
-        }).join("")}
+        }).join("") : `<tr><td colspan="8" class="muted small" style="text-align:center;padding:26px">当前难度下没有符合条件的曲目</td></tr>`}
         </tbody>
       </table>
     </div>`;
@@ -1902,9 +1910,11 @@
 
   function currentFilteredRecords() {
     const q = state.rec.q.trim().toLowerCase();
+    const diff = state.rec.diff;
     return state.save.gameRecord.records.map((r, i) => ({ r, i })).filter(({ r }) => {
       if (q && !((r.name + " " + songName(r.name)).toLowerCase().includes(q))) return false;
-      if (state.rec.only && !r.levels?.[state.rec.diff]) return false;
+      if (!hasDiff(r, diff)) return false;
+      if (state.rec.only && !r.levels?.[diff]) return false;
       return true;
     });
   }
@@ -1918,9 +1928,13 @@
       .map((i) => ({ r: recs[i], i }));
   }
 
-  /** 批量操作的目标：有勾选就只动勾选的，没勾选才退回筛选结果。 */
+  /** 批量操作的目标：有勾选就只动勾选的（同样只保留当前难度存在的曲目），没勾选才退回筛选结果。 */
   function targetRecords() {
-    return state.rec.sel.size ? selectedRecords() : currentFilteredRecords();
+    const diff = state.rec.diff;
+    if (state.rec.sel.size) {
+      return selectedRecords().filter(({ r }) => hasDiff(r, diff));
+    }
+    return currentFilteredRecords();
   }
 
   function targetLabel(n) {
