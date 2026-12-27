@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-27
+
+### 新增
+- **TapTap 账号登录（Python 版）**：不用再手动抓 sessionToken
+  - 新增 `phisave/taptap.py`：OAuth 2.0 设备码流程（申请授权码 → 浏览器登录确认 →
+    MAC 签名取资料 → 向 LeanCloud 换 `sessionToken`），与 C 版 `pstaptap.c` 同一套接口
+  - 图形界面「连接云存档」弹窗新增 **TapTap 登录获取**：显示授权码并自动打开浏览器，
+    前端定时查询进度，登录成功后自动填入 sessionToken 并下载云存档
+  - 本地服务新增 `POST /api/taptap/start` 与 `POST /api/taptap/poll`（都要本地校验令牌）；
+    登录流程只存在内存里，`sessionToken` 不落盘
+  - CLI 新增 `phisave login [--intl] [--no-browser] [-o FILE]`；
+    `phisave fetch` / `phisave upload` 支持 `--login`，先登录再拉取 / 上传
+  - `tools/get_token_web.py` 改为调用 `phisave/taptap.py`，不再重复一套实现
+
+### 测试
+- 新增 34 项（`tests/test_taptap.py`：设备码解析、轮询状态机、换 token、服务端接口、CLI），共 191 项
+
 ## [1.17.0] - 2026-12-27
 
 ### 新增

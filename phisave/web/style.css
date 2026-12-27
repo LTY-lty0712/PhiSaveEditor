@@ -396,6 +396,20 @@ tbody tr.row-sel:hover { background: rgba(139, 92, 246, .17); }
 .modal .body { margin: 16px 0; display: flex; flex-direction: column; gap: 12px; }
 .modal .foot { display: flex; justify-content: flex-end; gap: 9px; }
 
+/* TapTap 登录 */
+.tap-login {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel);
+}
+.tap-code {
+  font-size: 24px; font-weight: 600; letter-spacing: 3px; text-align: center;
+  padding: 10px 8px; border-radius: 10px;
+  background: rgba(139, 92, 246, .12); border: 1px dashed rgba(139, 92, 246, .45);
+  color: var(--text); user-select: all;
+}
+.tap-login a.btn { text-decoration: none; }
+
 /* json */
 textarea.json { width: 100%; min-height: 62vh; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.55; resize: vertical; }
 

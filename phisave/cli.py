@@ -212,8 +212,85 @@ def cmd_unlock(args):
     _save(save, args.out or args.file)
 
 
+def _taptap_login(args) -> str:
+    """跑一遍 TapTap 设备码登录，打印授权码与结果，返回 sessionToken。"""
+    from . import taptap
+
+    intl = bool(getattr(args, "intl", False))
+    no_browser = bool(getattr(args, "no_browser", False))
+
+    def on_code(info):
+        print()
+        print(f"  服务器：{'国际服' if info['intl'] else '国服'}")
+        print("  已生成授权码，请在浏览器里完成登录：")
+        print()
+        print(f"     授权码：  {info['user_code']}")
+        print(f"     地址：    {info['verify_url']}")
+        print(f"     扫码版：  {info['qr_url']}")
+        print()
+        print("  步骤：打开上面的地址 → 输入授权码（或直接用手机扫码）")
+        print("        → 登录你的 TapTap 账号 → 点确认")
+        print()
+        if no_browser:
+            print("  请手动复制上面的地址到浏览器打开。")
+        else:
+            print("  已尝试自动打开浏览器。没弹出来的话，手动复制上面的地址。")
+        print()
+
+    last = {"t": -1.0}
+
+    def on_tick(elapsed, total, state, msg):
+        # 每 5 秒刷一次进度，避免刷屏
+        if last["t"] >= 0 and elapsed - last["t"] < 5:
+            return
+        last["t"] = elapsed
+        note = "已打开授权页面，等确认…" if state == "waiting" else "等待授权中…"
+        print(f"\r  {note} {int(elapsed)}s / {int(total)}s ", end="", flush=True)
+
+    try:
+        result = taptap.login(
+            intl=intl,
+            open_browser=not no_browser,
+            on_code=on_code,
+            on_tick=on_tick,
+        )
+    except taptap.TapTapError as exc:
+        print()
+        raise SystemExit(f"TapTap 登录失败：{exc}")
+
+    print()
+    print("  ✓ 授权成功")
+    print(f"  账号：{result['nickname'] or '(未知)'}")
+    print()
+    print("  你的 sessionToken：")
+    print()
+    print(f"  {result['token']}")
+    print()
+    print("  这串等于你的账号凭证，别发给任何人。")
+    return result["token"]
+
+
+def _resolve_token(args) -> str:
+    """取 sessionToken：显式传了 --token 就用它，否则走 TapTap 登录。"""
+    token = (getattr(args, "token", None) or "").strip()
+    if token and not getattr(args, "login", False):
+        return token
+    if not token and not getattr(args, "login", False):
+        raise SystemExit("需要 --token（sessionToken），或者加 --login 先登录 TapTap 账号")
+    return _taptap_login(args)
+
+
+def cmd_login(args):
+    token = _taptap_login(args)
+    if getattr(args, "out", None):
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(token + "\n")
+        print(f"  已写入 {args.out}，用完记得删掉")
+
+
 def cmd_cloud_fetch(args):
-    result = cloud.fetch(args.token, args.intl)
+    token = _resolve_token(args)
+    result = cloud.fetch(token, args.intl)
     out = args.out or "game_record.dat"
     with open(out, "wb") as f:
         f.write(result["data"])
@@ -225,16 +302,17 @@ def cmd_cloud_fetch(args):
 
 
 def cmd_cloud_upload(args):
+    token = _resolve_token(args)
     save = _load(args.file)
-    info = cloud.profile(args.token, args.intl)
-    result = cloud.fetch(args.token, args.intl)
+    info = cloud.profile(token, args.intl)
+    result = cloud.fetch(token, args.intl)
     ctx = {
         "userObjectId": info["objectId"],
         "saveObjectId": result["saveObjectId"],
         "summary": result["summaryRaw"],
     }
     print(f"目标账号：{info.get('nickname')}")
-    res = cloud.upload(args.token, args.intl, save.to_bytes(), save, ctx)
+    res = cloud.upload(token, args.intl, save.to_bytes(), save, ctx)
     print(f"上传完成，回读校验：{'通过' if res['verified'] else '未执行'}")
     print(f"新存档 objectId：{res['saveObjectId']}")
 
@@ -336,15 +414,25 @@ def main(argv=None):
     p.add_argument("-o", "--out")
     p.set_defaults(func=cmd_unlock)
 
+    p = sub.add_parser("login", help="登录 TapTap 账号获取 sessionToken（浏览器授权）")
+    p.add_argument("--intl", action="store_true", help="国际服账号")
+    p.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
+    p.add_argument("-o", "--out", help="把 sessionToken 写入文件（可选，用完记得删）")
+    p.set_defaults(func=cmd_login)
+
     p = sub.add_parser("fetch", help="从云端下载存档")
-    p.add_argument("--token", required=True)
+    p.add_argument("--token", help="sessionToken（r: 开头）")
+    p.add_argument("--login", action="store_true", help="先登录 TapTap 账号自动获取 sessionToken")
+    p.add_argument("--no-browser", action="store_true", help="配合 --login：不自动打开浏览器")
     p.add_argument("--intl", action="store_true")
     p.add_argument("-o", "--out")
     p.set_defaults(func=cmd_cloud_fetch)
 
     p = sub.add_parser("upload", help="上传存档到云端（谨慎）")
     p.add_argument("file")
-    p.add_argument("--token", required=True)
+    p.add_argument("--token", help="sessionToken（r: 开头）")
+    p.add_argument("--login", action="store_true", help="先登录 TapTap 账号自动获取 sessionToken")
+    p.add_argument("--no-browser", action="store_true", help="配合 --login：不自动打开浏览器")
     p.add_argument("--intl", action="store_true")
     p.set_defaults(func=cmd_cloud_upload)
 

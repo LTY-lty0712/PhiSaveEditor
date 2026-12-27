@@ -2123,7 +2123,16 @@
 
   /* ---------------- 云存档 ---------------- */
 
+  // TapTap 设备码登录的轮询状态（弹窗关闭或重新发起时清掉）
+  let cloudLogin = null;
+
+  function stopCloudLogin() {
+    if (cloudLogin && cloudLogin.timer) clearTimeout(cloudLogin.timer);
+    cloudLogin = null;
+  }
+
   function openCloudModal() {
+    stopCloudLogin();
     showModal(`
       <h3>连接云存档</h3>
       <div class="hint">使用 TapTap / LeanCloud 的 sessionToken。它相当于账号凭证，只会在本机使用，不会被保存。</div>
@@ -2131,12 +2140,112 @@
         <div class="field"><label>sessionToken</label>
           <input type="password" id="mtoken" class="mono" placeholder="r:xxxxxxxx…" style="width:100%" /></div>
         <label class="row small" style="gap:8px"><input type="checkbox" id="mintl" /> 国际服账号</label>
+        ${state.mobile ? "" : `
+        <div class="hint">不想手动抓 token？点「TapTap 登录获取」，会打开浏览器完成授权，成功后自动填好 sessionToken 并下载云存档。</div>
+        <div id="mlogin"></div>`}
         <div class="hint" id="mstatus"></div>
       </div>
       <div class="foot">
         <button class="btn ghost" data-act="modal-close">取消</button>
+        ${state.mobile ? "" : `<button class="btn" id="mloginbtn" data-act="taptap-login">TapTap 登录获取</button>`}
         <button class="btn primary" data-act="cloud-connect">连接并下载</button>
       </div>`);
+  }
+
+  async function cloudLoginStart() {
+    const intl = $("#mintl").checked;
+    const btn = $("#mloginbtn");
+    const st = $("#mstatus");
+    stopCloudLogin();
+    if (btn) { btn.disabled = true; btn.textContent = "正在获取授权码…"; }
+    if (st) st.textContent = "";
+    try {
+      const res = await api("/api/taptap/start", { intl, open: true });
+      const data = await res.json();
+      cloudLogin = {
+        flow: data.flow,
+        interval: Math.max(2, Number(data.interval) || 2),
+        started: Date.now(),
+      };
+      if (btn) { btn.disabled = false; btn.textContent = "重新获取授权码"; }
+      renderCloudLogin(data);
+      scheduleCloudLoginPoll();
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = "TapTap 登录获取"; }
+      if (st) st.textContent = e.message;
+      toast(e.message, "bad");
+    }
+  }
+
+  function renderCloudLogin(data) {
+    const box = $("#mlogin");
+    if (!box) return;
+    box.innerHTML = `
+      <div class="tap-login">
+        <div class="hint">1. 在打开的授权页里输入下面的授权码（或直接用手机扫码）<br>2. 登录你的 TapTap 账号并点确认，这里会自动继续</div>
+        <div class="tap-code mono">${esc(data.user_code || "")}</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <a class="btn sm" href="${esc(data.qr_url || data.verify_url || "#")}" target="_blank" rel="noopener">打开授权页面</a>
+          <span class="hint" id="mtapstate">等待授权中…</span>
+        </div>
+      </div>`;
+  }
+
+  function scheduleCloudLoginPoll() {
+    if (!cloudLogin) return;
+    cloudLogin.timer = setTimeout(cloudLoginPoll, cloudLogin.interval * 1000);
+  }
+
+  async function cloudLoginPoll() {
+    const cur = cloudLogin;
+    if (!cur) return;
+    const st = $("#mstatus");
+    const stateEl = $("#mtapstate");
+    try {
+      const res = await api("/api/taptap/poll", { flow: cur.flow });
+      const data = await res.json();
+      if (cloudLogin !== cur) return; // 弹窗已关或重新发起
+      if (data.interval) cur.interval = Math.max(2, Number(data.interval) || cur.interval);
+      if (data.status === "ok") {
+        stopCloudLogin();
+        const input = $("#mtoken");
+        if (input) input.value = data.token;
+        const name = data.nickname || "TapTap 账号";
+        if (st) st.textContent = `已登录：${name}，正在下载云存档…`;
+        toast(`TapTap 登录成功：${name}`, "ok");
+        await cloudConnect();
+        return;
+      }
+      if (["expired", "denied", "error"].includes(data.status)) {
+        stopCloudLogin();
+        const msg = data.message || "授权失败";
+        if (stateEl) stateEl.textContent = msg;
+        if (st) st.textContent = msg;
+        const btn = $("#mloginbtn");
+        if (btn) { btn.disabled = false; btn.textContent = "重新登录"; }
+        toast(msg, "bad");
+        return;
+      }
+      const waited = Math.round((Date.now() - cur.started) / 1000);
+      const note = data.status === "waiting" ? "已打开授权页，等你点确认…" : "等待授权中…";
+      if (stateEl) stateEl.textContent = `${note} ${waited}s`;
+      scheduleCloudLoginPoll();
+    } catch (e) {
+      if (cloudLogin !== cur) return;
+      // fetch 本身的网络抖动（TypeError）继续重试；服务端明确报错（会话失效等）就停下
+      if (e instanceof TypeError) {
+        if (stateEl) stateEl.textContent = "网络抖动，重试中…";
+        scheduleCloudLoginPoll();
+        return;
+      }
+      stopCloudLogin();
+      const msg = e.message || "登录失败";
+      if (stateEl) stateEl.textContent = msg;
+      if (st) st.textContent = msg;
+      const btn = $("#mloginbtn");
+      if (btn) { btn.disabled = false; btn.textContent = "重新登录"; }
+      toast(msg, "bad");
+    }
   }
 
   async function cloudConnect() {
@@ -2199,12 +2308,13 @@
   function showModal(html) {
     $("#modal-root").innerHTML = `<div class="mask" data-act="modal-mask"><div class="card modal">${html}</div></div>`;
   }
-  function closeModal() { $("#modal-root").innerHTML = ""; }
+  function closeModal() { stopCloudLogin(); $("#modal-root").innerHTML = ""; }
 
   handlers["modal-close"] = closeModal;
   handlers["modal-mask"] = (el, arg, e) => { if (e.target === el) closeModal(); };
   handlers["cloud-connect"] = cloudConnect;
   handlers["cloud-upload"] = cloudUpload;
+  handlers["taptap-login"] = cloudLoginStart;
 
   /* ---------------- 启动 ---------------- */
 

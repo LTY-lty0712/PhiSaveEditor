@@ -127,7 +127,7 @@ C89 控制器只能改第八章 / 第九章的进度。这个工具把范围扩�
 - **本地优先**：解析、编辑、打包全在本机完成，默认不联网。
 - **撤销 / 重做**：`Ctrl+Z` / `Ctrl+Y`，最多 40 步；批量操作、CSV 导入都进撤销栈。在输入框里按 `Ctrl+Z` 仍然是文本撤销。
 - **曲库可在线更新**：一键从社区源获取最新定数表（游戏加了新曲不用等新版本），也可手动导入 `songs.csv` 或 phi-plugin 的 `info.csv`。
-- **可选的云存档读写**：填 sessionToken 就能直接拉取 / 上传，省去手动搬文件。
+- **可选的云存档读写**：在「连接云存档」里点「TapTap 登录获取」直接登录 TapTap 账号（或用 `phisave login` / 手动填 sessionToken），登录后自动下载，改完一键上传。
 - **上传前回读校验**：上传完成后把文件重新下载回来比对 MD5，不一致就中止，不会把云存档指针切到坏档。
 - **一致性检查**：按 C89 控制器同样的规则检查非法组合（八章未通关却有九章进度、生命档位越界、分数超范围……）。
 - **章节解锁**：Phigros 没有「章节锁」字段，章节开放由前置曲目的成绩实时判定。工具按官方解锁链补齐必要曲目的 A 级成绩，不会覆盖更好的记录。
@@ -230,7 +230,8 @@ Linux 上没有 Edge / Chrome 的 `--app` 窗口时直接走 `xdg-open` 打开�
 **手机上的 WebView 不支持选本地文件、也不支持下载保存**，所以移动端界面会自动切换成
 云存档模式：隐藏「打开本地文件 / 导出 / 原始备份 / CSV 导入导出」，只保留
 **连接云存档 → 输入 sessionToken → 下载 → 编辑 → 上传云端** 这条链路。
-（想先在电脑上看一眼这套界面：`python -m phisave gui --mobile`。）
+（手机上的 WebView 打不开外部授权页，所以「TapTap 登录获取」只在电脑端显示；手机端请先在电脑上登录拿到 token 再填进去。
+想先在电脑上看一眼这套界面：`python -m phisave gui --mobile`。）
 
 | 平台 | 怎么装 | 说明 |
 | --- | --- | --- |
@@ -276,8 +277,8 @@ CI 里 `.github/workflows/ci.yml` 的 `build-android` / `build-ios` 会自动构
 
 三条路，任选：
 
-1. **直接在工具里连云端**：侧栏「连接云存档」→ 填 sessionToken → 自动下载并解析。
-2. **命令行下载**：`python -m phisave fetch --token "r:xxxx" -o game_record.dat`
+1. **直接在工具里连云端**：侧栏「连接云存档」→ 点「TapTap 登录获取」自动登录，或手动填 sessionToken → 自动下载并解析。
+2. **命令行下载**：`python -m phisave fetch --login -o game_record.dat`（先登录 TapTap 再下载；也可用 `--token "r:xxxx"`）
 3. **从设备里取**：Android 需要 root 或备份权限，路径在游戏私有目录下，不如前两种方便。
 
 sessionToken 的获取方式见 [phi-plugin 文档](https://mivik.moe/pgr-bot-help/) 或 [Phi-GetSession](https://github.com/wms26/Phi-GetSession-python)。
@@ -289,11 +290,21 @@ sessionToken 的获取方式见 [phi-plugin 文档](https://mivik.moe/pgr-bot-he
 - **Android**：`/sdcard/Android/data/com.PigeonGames.Phigros/files/.userdata`，用 MT 管理器或 `adb pull` 取出来，里面 `"sessionToken"` 字段就是。
 - **iOS**：沙盒不能直接读，用下面两种方式之一。
 
-本项目自带两个脚本，都不需要第三方工具：
+**最省事：让工具自己登录。** 图形界面里打开「连接云存档」→ 点 **TapTap 登录获取**，会显示授权码并自动打开浏览器；在浏览器里登录 TapTap 账号并确认后，工具会自动填好 sessionToken 并下载云存档。命令行等价操作：
+
+```bash
+python -m phisave login                 # 只取 sessionToken（国服；国际服加 --intl）
+python -m phisave fetch --login -o game_record.dat
+python -m phisave upload game_record.dat --login
+```
+
+登录走 TapTap 官方的 OAuth 设备码流程，凭证只在本机和 TapTap 官方域名之间传递，`sessionToken` 不会落盘。
+
+也可以手动获取（下面两个脚本都不需要第三方工具）：
 
 | 场景 | 命令 | 说明 |
 |---|---|---|
-| 任意平台，PC + 浏览器 | `tools\get-token-web.bat` | TapTap 设备码授权。脚本给出授权码并打开浏览器，登录确认后自动换出 token。不需要手机装任何东西。 |
+| 任意平台，PC + 浏览器 | `tools\get-token-web.bat` | 同上的设备码授权独立脚本。给出授权码并打开浏览器，登录确认后换出 token 并写入 `sessionToken.txt`。 |
 | iPhone / iPad + iTunes 备份 | `tools\get-token-ios.bat` | 从**不加密**的本地备份里提取 `.userdata`。加密备份读不了。 |
 
 浏览器授权走的是 TapTap 官方的 OAuth 设备码流程（和电视上「手机扫码登录」同一套），凭证只在你本机和 TapTap 官方域名之间传递，不经过任何第三方服务器。
@@ -301,7 +312,7 @@ sessionToken 的获取方式见 [phi-plugin 文档](https://mivik.moe/pgr-bot-he
 > 注意：TapTap **网页版**登录后的 cookie / localStorage 里**没有**这个 token —— 网页会话和游戏用的 LeanCloud 凭证是两套东西，F12 里翻不到。必须走上面的设备码流程。
 >
 > token 等于你的账号，别公开。泄漏了就到游戏里退出登录再重登，旧 token 即刻失效。
-> 国际服加 `--intl` 参数：`python tools/get_token_web.py --intl`
+> 国际服加 `--intl` 参数：`python tools/get_token_web.py --intl` / `python -m phisave login --intl`
 
 ### 改完怎么生效
 
@@ -329,7 +340,10 @@ python -m phisave set game_record.dat gameProgress.money.4=999 gameProgress.chap
 python -m phisave unlock game_record.dat --chapter8 --chapter9 --chapter9p2
 python -m phisave unlock game_record.dat --keys songs,illustration,avatar
 
-# 云端
+# 云端（登录 TapTap 拿 sessionToken；也可以手动 --token "r:xxxx"）
+python -m phisave login
+python -m phisave fetch  --login -o game_record.dat
+python -m phisave upload game_record.dat --login
 python -m phisave fetch  --token "r:xxxx" -o game_record.dat
 python -m phisave upload game_record.dat --token "r:xxxx"
 
@@ -355,6 +369,7 @@ phisave/
 ├── meta.py       曲目定数表与 RKS 计算（优先用导入的缓存，其次内置表）
 ├── metaupdate.py 曲库在线更新：自动获取最新 / 下载 / 校验 / 缓存 / 回退
 ├── cloud.py      LeanCloud 读写 + summary 重建 + 上传回读校验
+├── taptap.py     TapTap 账号登录（设备码流程）→ 换 sessionToken
 ├── server.py     本地 HTTP 服务（127.0.0.1）
 └── cli.py        命令行
     web/          界面（原生 JS，无构建步骤），随包分发
@@ -389,7 +404,7 @@ python -m pip install pytest
 python -m pytest
 ```
 
-`tests/` 里有 122 条用例，覆盖编解码原语、各版本 schema、无损往返、未知版本兜底、一致性检查、差异对比、CSV 导入导出、曲库更新、CLI 与本地 HTTP 接口。CI 在 Windows / macOS / Ubuntu 三平台跑，Windows 上还会用 MinGW 编译 C 版并跑一遍曲库自检。
+`tests/` 里有 191 条用例，覆盖编解码原语、各版本 schema、无损往返、未知版本兜底、一致性检查、差异对比、CSV 导入导出、曲库更新、TapTap 登录、CLI 与本地 HTTP 接口。CI 在 Windows / macOS / Ubuntu 三平台跑，Windows 上还会用 MinGW 编译 C 版并跑一遍曲库自检。
 
 ---
 

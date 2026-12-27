@@ -14,7 +14,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import cloud, csvio, diff, meta, metaupdate
+from . import cloud, csvio, diff, meta, metaupdate, taptap
 from ._version import __version__
 from .model import SaveFile, SaveFormatError
 
@@ -24,6 +24,11 @@ WEB = os.path.join(HERE, "web")
 TOKEN = secrets.token_urlsafe(18)
 _sessions: dict[str, dict] = {}
 _lock = threading.Lock()
+
+# TapTap 设备码登录：flow_id -> 登录流程状态（只在内存里，不落盘）
+_tap_flows: dict[str, dict] = {}
+_tap_lock = threading.Lock()
+_TAP_FLOW_TTL = 900  # 15 分钟后清掉已结束的流程
 
 
 def _new_session(payload: dict) -> str:
@@ -132,6 +137,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._api_cloud_upload()
             if path == "/api/cloud/profile":
                 return self._api_cloud_profile()
+            if path == "/api/taptap/start":
+                return self._api_taptap_start()
+            if path == "/api/taptap/poll":
+                return self._api_taptap_poll()
             if path == "/api/meta/update":
                 return self._api_meta_update()
             if path == "/api/meta/reset":
@@ -140,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
         except SaveFormatError as exc:
             self._error(str(exc), 422)
         except cloud.CloudError as exc:
+            self._error(str(exc), 400)
+        except taptap.TapTapError as exc:
             self._error(str(exc), 400)
         except metaupdate.MetaError as exc:
             self._error(str(exc), 400)
@@ -285,6 +296,106 @@ class Handler(BaseHTTPRequestHandler):
         blob = save.to_bytes()
         info = cloud.upload(token, bool(ctx.get("intl")), blob, save, ctx)
         self._json(info)
+
+    # -- TapTap 登录（设备码流程） -----------------------------------------
+    def _api_taptap_start(self):
+        """申请授权码并登记一条登录流程；默认顺便打开浏览器授权页。"""
+        data = self._json_body()
+        intl = bool(data.get("intl"))
+        info = taptap.request_device_code(intl)
+        now = time.time()
+        flow_id = secrets.token_hex(8)
+        with _tap_lock:
+            # 清掉过期的旧流程，避免内存里越积越多
+            for fid in [k for k, v in _tap_flows.items() if now - v.get("created", 0) > _TAP_FLOW_TTL]:
+                _tap_flows.pop(fid, None)
+            _tap_flows[flow_id] = {
+                "intl": intl,
+                "device_id": info["device_id"],
+                "device_code": info["device_code"],
+                "user_code": info["user_code"],
+                "verify_url": info["verify_url"],
+                "qr_url": info["qr_url"],
+                "interval": info["interval"],
+                "expires_at": now + info["expires_in"],
+                "created": now,
+                "status": "pending",
+                "message": "",
+                "result": None,
+            }
+        if data.get("open", True):
+            _open(info["qr_url"] or info["verify_url"])
+        self._json({
+            "flow": flow_id,
+            "intl": intl,
+            "user_code": info["user_code"],
+            "verify_url": info["verify_url"],
+            "qr_url": info["qr_url"],
+            "interval": info["interval"],
+            "expires_in": info["expires_in"],
+        })
+
+    def _api_taptap_poll(self):
+        """前端定时调用：查询一次授权进度，成功后返回 sessionToken。"""
+        data = self._json_body()
+        flow_id = (data.get("flow") or "").strip()
+        with _tap_lock:
+            flow = _tap_flows.get(flow_id)
+            snapshot = dict(flow) if flow is not None else None
+        if snapshot is None:
+            return self._error("登录会话已失效，请重新获取授权码", 400)
+        if snapshot["status"] == "ok" and snapshot["result"]:
+            return self._json(self._tap_ok_payload(snapshot["result"]))
+        if snapshot["status"] in ("expired", "denied", "error"):
+            return self._json({"status": snapshot["status"], "message": snapshot["message"]})
+        if time.time() > snapshot["expires_at"]:
+            with _tap_lock:
+                flow["status"] = "expired"
+                flow["message"] = "授权码已过期，请重新获取"
+            return self._json({"status": "expired", "message": "授权码已过期，请重新获取"})
+
+        res = taptap.poll_token(snapshot["intl"], snapshot["device_id"], snapshot["device_code"])
+        state = res["state"]
+        if state == "ok":
+            try:
+                result = taptap.complete_login(snapshot["intl"], res["token"])
+            except taptap.TapTapError as exc:
+                with _tap_lock:
+                    flow["status"] = "error"
+                    flow["message"] = str(exc)
+                return self._json({"status": "error", "message": str(exc)})
+            with _tap_lock:
+                flow["status"] = "ok"
+                flow["message"] = ""
+                flow["result"] = result
+            return self._json(self._tap_ok_payload(result))
+        if state in ("pending", "waiting", "slow_down"):
+            with _tap_lock:
+                if state == "slow_down":
+                    flow["interval"] = min(int(flow.get("interval") or 2) + 2, 8)
+                flow["status"] = "waiting" if state == "waiting" else "pending"
+                interval = flow["interval"]
+                status = flow["status"]
+            return self._json({
+                "status": status,
+                "interval": interval,
+                "message": res.get("message") or "",
+            })
+        status = state if state in ("expired", "denied") else "error"
+        message = res.get("message") or "授权失败"
+        with _tap_lock:
+            flow["status"] = status
+            flow["message"] = message
+        self._json({"status": status, "message": message})
+
+    @staticmethod
+    def _tap_ok_payload(result: dict) -> dict:
+        return {
+            "status": "ok",
+            "token": result["token"],
+            "nickname": result.get("nickname") or "",
+            "intl": bool(result.get("intl")),
+        }
 
 
 def create_server(port: int = 0, mobile: bool = False) -> ThreadingHTTPServer:
